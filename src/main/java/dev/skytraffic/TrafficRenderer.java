@@ -120,9 +120,16 @@ public final class TrafficRenderer {
             int packedLight = LightCoordsUtil.pack(
                     level.getBrightness(LightLayer.BLOCK, lightPos),
                     level.getBrightness(LightLayer.SKY, lightPos));
-            context.submitNodeCollector().submitCustomGeometry(
-                    poses, geometry.renderType(),
-                    (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer, packedLight));
+            if (!geometry.opaqueCubes().isEmpty()) {
+                context.submitNodeCollector().submitCustomGeometry(
+                        poses, geometry.opaqueRenderType(),
+                        (pose, buffer) -> emitModel(geometry.opaqueCubes(), pose, buffer, packedLight, 255));
+            }
+            if (!geometry.translucentCubes().isEmpty()) {
+                context.submitNodeCollector().submitCustomGeometry(
+                        poses, geometry.translucentRenderType(),
+                        (pose, buffer) -> emitModel(geometry.translucentCubes(), pose, buffer, packedLight, 112));
+            }
             poses.popPose();
         }
     }
@@ -134,7 +141,7 @@ public final class TrafficRenderer {
     private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
         return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
-            List<ResolvedCube> cubes = model.cubes().stream().map(cube -> {
+            List<ResolvedCube> resolved = model.cubes().stream().map(cube -> {
                 Identifier textureId;
                 try {
                     textureId = Identifier.parse(cube.texture());
@@ -145,12 +152,23 @@ public final class TrafficRenderer {
                         .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                 return new ResolvedCube(cube, sprite);
             }).toList();
-            Identifier atlasTexture = cubes.getFirst().sprite().atlasLocation();
-            return new ResolvedGeometry(cubes, RenderTypes.entitySolid(atlasTexture));
+            Identifier atlasTexture = resolved.getFirst().sprite().atlasLocation();
+            List<ResolvedCube> opaque = resolved.stream()
+                    .filter(cube -> !isTranslucentTexture(cube.cube().texture())).toList();
+            List<ResolvedCube> translucent = resolved.stream()
+                    .filter(cube -> isTranslucentTexture(cube.cube().texture())).toList();
+            return new ResolvedGeometry(opaque, translucent,
+                    RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
         });
     }
 
-    private static void emitModel(List<ResolvedCube> cubes, PoseStack.Pose pose, VertexConsumer buffer, int packedLight) {
+    private static boolean isTranslucentTexture(String texture) {
+        String path = texture.substring(texture.indexOf(':') + 1);
+        return path.endsWith("_stained_glass") || path.equals("glass");
+    }
+
+    private static void emitModel(List<ResolvedCube> cubes, PoseStack.Pose pose, VertexConsumer buffer,
+                                  int packedLight, int alpha) {
         for (ResolvedCube resolved : cubes) {
             TrafficAssets.ModelCube cube = resolved.cube();
             TextureAtlasSprite sprite = resolved.sprite();
@@ -208,7 +226,7 @@ public final class TrafficRenderer {
                                float x, float y, float z, float u, float v,
                                float nx, float ny, float nz, int packedLight) {
         buffer.addVertex(pose, x, y, z)
-                .setColor(0xFFFFFFFF)
+                .setColor((alpha << 24) | 0x00FFFFFF)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(packedLight)
@@ -216,5 +234,6 @@ public final class TrafficRenderer {
     }
 
     private record ResolvedCube(TrafficAssets.ModelCube cube, TextureAtlasSprite sprite) { }
-    private record ResolvedGeometry(List<ResolvedCube> cubes, RenderType renderType) { }
+    private record ResolvedGeometry(List<ResolvedCube> opaqueCubes, List<ResolvedCube> translucentCubes,
+                                    RenderType opaqueRenderType, RenderType translucentRenderType) { }
 }
