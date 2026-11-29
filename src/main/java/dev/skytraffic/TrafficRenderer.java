@@ -9,9 +9,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.sprite.SpriteId;
-import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.phys.Vec3;
@@ -86,7 +86,7 @@ public final class TrafficRenderer {
             List<ResolvedCube> cubes = source.stream().map(cube -> {
                 Identifier textureId = Identifier.parse(cube.texture());
                 TextureAtlasSprite sprite = minecraft.getAtlasManager()
-                        .get(new SpriteId(AtlasIds.BLOCKS, textureId));
+                        .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                 return new ResolvedCube(cube, sprite);
             }).toList();
             Identifier atlasTexture = cubes.getFirst().sprite().atlasLocation();
