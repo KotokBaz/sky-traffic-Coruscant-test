@@ -51,6 +51,8 @@ public final class VoxyLayerRenderer {
     private static int viewportSizeLocation;
     private static int depthCompareLocation;
     private static int farClipModeLocation;
+    private static int depthMvpLocation;
+    private static int depthClipModeLocation;
     private static int atlasSamplerLocation;
     private static int depthSampler;
     private static volatile long retryAfterNanos;
@@ -100,6 +102,7 @@ public final class VoxyLayerRenderer {
 
         try {
             Matrix4f projection = (Matrix4f) field(viewport, "projection");
+            Matrix4f vanillaProjection = (Matrix4f) field(viewport, "vanillaProjection");
             Matrix4f modelView = (Matrix4f) field(viewport, "modelView");
             double cameraX = ((Number) field(viewport, "cameraX")).doubleValue();
             double cameraY = ((Number) field(viewport, "cameraY")).doubleValue();
@@ -128,7 +131,7 @@ public final class VoxyLayerRenderer {
             int sceneDepthTexture = readSceneDepthTexture(voxySystem, sourceDepthTexture);
             if (sceneDepthTexture == 0) return;
             int farClipMode = readFarClipMode(voxySystem, depthCompare);
-            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ,
+            draw(assets, ships, projection, vanillaProjection, modelView, cameraX, cameraY, cameraZ,
                     depthCompare, farClipMode, sceneDepthTexture);
             statDrawnFrames++;
             lastSuccessfulRenderNanos = System.nanoTime();
@@ -209,25 +212,24 @@ public final class VoxyLayerRenderer {
      * vanilla terrain occlude traffic consistently.
      */
     private static int readSceneDepthTexture(Object voxySystem, int sourceDepthTexture) {
-        // Keep the depth source used by the last visually working Voxy pass.
-        // Voxy's internal framebuffer can use a different viewport/texture scale;
-        // sampling it with Minecraft viewport coordinates can reject every ship.
-        if (sourceDepthTexture != 0) return sourceDepthTexture;
-
+        // The source texture belongs to vanilla terrain. Voxy's own depth
+        // attachment contains copied vanilla depth and the distant terrain
+        // rendered with Voxy's projection, so it is the correct occlusion source.
         try {
             Object pipeline = field(voxySystem, "pipeline");
             Object depthFramebuffer = field(pipeline, "fb");
             Method getDepthTex = depthFramebuffer.getClass().getMethod("getDepthTex");
             Object texture = getDepthTex.invoke(depthFramebuffer);
-            return ((Number) field(texture, "id")).intValue();
+            int voxyDepth = ((Number) field(texture, "id")).intValue();
+            if (voxyDepth != 0) return voxyDepth;
         } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not access Voxy opaque depth texture; distant ships will be skipped", error);
-            return 0;
+            LOGGER.warn("Could not access Voxy opaque depth texture; falling back to vanilla source depth", error);
         }
+        return sourceDepthTexture;
     }
 
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
-                             Matrix4f projection, Matrix4f modelView,
+                             Matrix4f projection, Matrix4f vanillaProjection, Matrix4f modelView,
                              double cameraX, double cameraY, double cameraZ,
                              int depthCompare, int farClipMode, int sceneDepthTexture) {
         ensureProgram();
@@ -268,12 +270,15 @@ public final class VoxyLayerRenderer {
         oldSampler1 = glGetIntegeri(GL_SAMPLER_BINDING, 1);
 
         try {
-            // A shader pack or Voxy pass may leave a restricted scissor region.
-            // Traffic uses the full viewport and performs its own scene-depth test.
+            // Voxy restores the destination framebuffer after writing its depth
+            // through vanillaProjection. Hardware depth must use that same mapping;
+            // the Voxy-projection depth is checked separately in the fragment shader.
             glDisable(GL_SCISSOR_TEST);
-            // Preserve the depth convention used by the known-visible Voxy path.
             glEnable(GL_DEPTH_TEST);
-            glDepthFunc(depthCompare);
+            int destinationDepthCompare = oldDepthFunc == GL_LESS || oldDepthFunc == GL_LEQUAL
+                    || oldDepthFunc == GL_GREATER || oldDepthFunc == GL_GEQUAL
+                    ? oldDepthFunc : GL_LESS;
+            glDepthFunc(destinationDepthCompare);
             glDepthMask(true);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
@@ -313,13 +318,16 @@ public final class VoxyLayerRenderer {
                 GpuMesh mesh = mesh(model);
                 if (mesh.opaque().vertexCount() == 0 && mesh.translucent().vertexCount() == 0) continue;
 
-                Matrix4f mvp = new Matrix4f(projection)
-                        .mul(modelView)
+                Matrix4f shipModelView = new Matrix4f(modelView)
                         .translate((float) dx, (float) dy, (float) dz)
                         .rotateY((float) (-Math.PI / 2.0))
                         .scale((float) ship.scale())
                         .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
-                commands.add(new DrawCommand(mesh, mvp, 0.0F, 1.0F, distanceSq));
+                Matrix4f mvp = new Matrix4f(projection).mul(shipModelView);
+                // Voxy composites its depth into the destination framebuffer using
+                // vanillaProjection. Match that convention for hardware depth tests.
+                Matrix4f depthMvp = new Matrix4f(vanillaProjection).mul(shipModelView);
+                commands.add(new DrawCommand(mesh, mvp, depthMvp, 0.0F, 1.0F, distanceSq));
                 double distance = Math.sqrt(distanceSq);
                 nearest = Math.min(nearest, distance);
                 farthest = Math.max(farthest, distance);
@@ -330,13 +338,14 @@ public final class VoxyLayerRenderer {
             statNearest = commands.isEmpty() ? -1.0 : nearest;
             statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
-            // Keep depth writes enabled so nearer ships occlude farther ships.
+            // Use vanilla-projected fragment depth for the destination buffer.
             glDisable(GL_BLEND);
-            glDepthFunc(depthCompare);
+            glDepthFunc(destinationDepthCompare);
             glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
+            glUniform1i(depthClipModeLocation, farClipMode);
             for (DrawCommand command : commands) {
-                drawPart(command.mvp(), command.mesh().opaque());
+                drawPart(command.mvp(), command.depthMvp(), command.mesh().opaque());
             }
 
             // All ship geometry is rendered opaque and writes depth. This prevents
@@ -742,14 +751,23 @@ public final class VoxyLayerRenderer {
                 layout(location = 1) in vec3 aNormal;
                 layout(location = 2) in vec2 aUv;
                 uniform mat4 uMvp;
+                uniform mat4 uDepthMvp;
                 uniform int uFarClipMode;
+                uniform int uDepthClipMode;
                 out vec3 vNormal;
                 out vec2 vUv;
+                out float vDestinationDepth;
                 void main() {
                     // The model is rotated by -90 degrees around Y in the MVP.
                     vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
                     vUv = aUv;
                     vec4 clipPosition = uMvp * vec4(aPosition, 1.0);
+                    vec4 destinationClipPosition = uDepthMvp * vec4(aPosition, 1.0);
+                    float destinationNdcDepth = destinationClipPosition.z / destinationClipPosition.w;
+                    // The destination framebuffer stores Voxy depth transformed
+                    // back through vanillaProjection. Match its clip convention.
+                    vDestinationDepth = uDepthClipMode == 2
+                            ? destinationNdcDepth : destinationNdcDepth * 0.5 + 0.5;
                     // Voxy's projection far plane can be shorter than the traffic
                     // range (especially with Iris dynamic far-plane settings).
                     // Clamp only the far side: x/y and the original depth mapping
@@ -775,6 +793,7 @@ public final class VoxyLayerRenderer {
                 uniform int uDepthCompare;
                 in vec3 vNormal;
                 in vec2 vUv;
+                in float vDestinationDepth;
                 out vec4 fragColor;
                 void main() {
                     vec2 uv = (gl_FragCoord.xy - uViewportOrigin) / uViewportSize;
@@ -783,6 +802,9 @@ public final class VoxyLayerRenderer {
                     if (uDepthCompare == 515 && gl_FragCoord.z > sceneDepth + 0.000002) discard;
                     if (uDepthCompare == 518 && gl_FragCoord.z < sceneDepth - 0.000002) discard;
 
+                    // Use vanilla-projected depth for the destination framebuffer,
+                    // while gl_FragCoord above remains in Voxy's projection space.
+                    gl_FragDepth = clamp(vDestinationDepth, 0.0, 1.0);
                     vec4 texel = texture(uBlockAtlas, vUv) * uColor;
                     if (texel.a < 0.08) discard;
                     vec3 normal = normalize(vNormal);
@@ -815,6 +837,8 @@ public final class VoxyLayerRenderer {
         viewportSizeLocation = glGetUniformLocation(program, "uViewportSize");
         depthCompareLocation = glGetUniformLocation(program, "uDepthCompare");
         farClipModeLocation = glGetUniformLocation(program, "uFarClipMode");
+        depthMvpLocation = glGetUniformLocation(program, "uDepthMvp");
+        depthClipModeLocation = glGetUniformLocation(program, "uDepthClipMode");
         atlasSamplerLocation = glGetUniformLocation(program, "uBlockAtlas");
         depthSampler = glGenSamplers();
         glSamplerParameteri(depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -892,6 +916,18 @@ public final class VoxyLayerRenderer {
         drawPart(mvpLocation, mvp, part);
     }
 
+    private static void drawPart(Matrix4f mvp, Matrix4f depthMvp, MeshPart part) {
+        if (part.vertexCount() == 0) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
+            glUniformMatrix4fv(mvpLocation, false, matrix);
+            FloatBuffer depthMatrix = depthMvp.get(stack.mallocFloat(16));
+            glUniformMatrix4fv(depthMvpLocation, false, depthMatrix);
+        }
+        glBindVertexArray(part.vao());
+        glDrawArrays(GL_TRIANGLES, 0, part.vertexCount());
+    }
+
     private static void drawPart(int mvpUniform, Matrix4f mvp, MeshPart part) {
         if (part.vertexCount() == 0) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -949,10 +985,10 @@ public final class VoxyLayerRenderer {
 
     private record MeshPart(int vao, int vbo, int vertexCount) { }
     private record GpuMesh(MeshPart opaque, MeshPart translucent) { }
-    private record DrawCommand(GpuMesh mesh, Matrix4f mvp, float blockLight, float skyLight,
-                               double distanceSq) {
+    private record DrawCommand(GpuMesh mesh, Matrix4f mvp, Matrix4f depthMvp,
+                               float blockLight, float skyLight, double distanceSq) {
         DrawCommand(GpuMesh mesh, Matrix4f mvp) {
-            this(mesh, mvp, 0.0F, 1.0F, 0.0);
+            this(mesh, mvp, mvp, 0.0F, 1.0F, 0.0);
         }
     }
 
