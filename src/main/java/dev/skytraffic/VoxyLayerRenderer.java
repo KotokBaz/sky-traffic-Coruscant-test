@@ -241,8 +241,9 @@ public final class VoxyLayerRenderer {
         // The Voxy depth convention belongs to its sampled depth texture. The
         // destination framebuffer may use a different convention, so preserve
         // its active comparison for ship-to-ship depth testing.
-        int destinationDepthCompare = oldDepthFunc == GL_LEQUAL || oldDepthFunc == GL_GEQUAL
-                ? oldDepthFunc : GL_LEQUAL;
+        int destinationDepthCompare = oldDepthFunc == GL_LESS || oldDepthFunc == GL_LEQUAL
+                || oldDepthFunc == GL_GREATER || oldDepthFunc == GL_GEQUAL
+                ? oldDepthFunc : GL_LESS;
         int oldFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         boolean oldDepthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
@@ -275,9 +276,6 @@ public final class VoxyLayerRenderer {
             // the Voxy-projection depth is checked separately in the fragment shader.
             glDisable(GL_SCISSOR_TEST);
             glEnable(GL_DEPTH_TEST);
-            int destinationDepthCompare = oldDepthFunc == GL_LESS || oldDepthFunc == GL_LEQUAL
-                    || oldDepthFunc == GL_GREATER || oldDepthFunc == GL_GEQUAL
-                    ? oldDepthFunc : GL_LESS;
             glDepthFunc(destinationDepthCompare);
             glDepthMask(true);
             glActiveTexture(GL_TEXTURE0);
@@ -989,6 +987,10 @@ public final class VoxyLayerRenderer {
                                float blockLight, float skyLight, double distanceSq) {
         DrawCommand(GpuMesh mesh, Matrix4f mvp) {
             this(mesh, mvp, mvp, 0.0F, 1.0F, 0.0);
+        }
+
+        DrawCommand(GpuMesh mesh, Matrix4f mvp, float blockLight, float skyLight, double distanceSq) {
+            this(mesh, mvp, mvp, blockLight, skyLight, distanceSq);
         }
     }
 
