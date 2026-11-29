@@ -1,16 +1,56 @@
 {
   "speedBlocksPerTick": 3.2,
   "models": [
-    { "id": "ship_01", "file": "models/ship_01.json", "weight": 1 },
-    { "id": "ship_02", "file": "models/ship_02.json", "weight": 1 },
-    { "id": "ship_03", "file": "models/ship_03.json", "weight": 1 }
+    {
+      "id": "ship_01",
+      "file": "models/ship_01.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_02",
+      "file": "models/ship_02.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_03",
+      "file": "models/ship_03.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_04",
+      "file": "models/ship_04.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_05",
+      "file": "models/ship_05.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_06",
+      "file": "models/ship_06.json",
+      "weight": 1
+    },
+    {
+      "id": "ship_07",
+      "file": "models/ship_07.json",
+      "weight": 1
+    }
   ],
   "lanes": [
     {
       "id": "sky_1",
       "layer": "upper",
-      "from": [757, 340, -2128],
-      "to": [757, 340, 1629],
+      "from": [
+        757,
+        340,
+        -2128
+      ],
+      "to": [
+        757,
+        340,
+        1629
+      ],
       "marginBlocks": 250,
       "spacing": 219,
       "seed": 101,
