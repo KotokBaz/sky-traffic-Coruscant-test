@@ -119,7 +119,12 @@ public final class TrafficRenderer {
         return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
             List<ResolvedCube> cubes = model.cubes().stream().map(cube -> {
-                Identifier textureId = Identifier.parse("minecraft:block/white_concrete");
+                Identifier textureId;
+                try {
+                    textureId = Identifier.parse(cube.texture());
+                } catch (RuntimeException invalidTexture) {
+                    textureId = Identifier.parse("minecraft:block/white_concrete");
+                }
                 TextureAtlasSprite sprite = minecraft.getAtlasManager()
                         .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                 return new ResolvedCube(cube, sprite);
@@ -187,7 +192,7 @@ public final class TrafficRenderer {
                                float x, float y, float z, float u, float v,
                                float nx, float ny, float nz, int packedLight) {
         buffer.addVertex(pose, x, y, z)
-                .setColor(0xFFD0D0D0)
+                .setColor(0xFFFFFFFF)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(packedLight)
