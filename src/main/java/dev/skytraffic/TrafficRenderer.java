@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Renders client-side traffic entities using cached model geometry. */
 public final class TrafficRenderer {
-    private static final double MAX_RENDER_DISTANCE = 8192.0;
+    private static final double MAX_RENDER_DISTANCE = 3500.0;
+    private static final double FAR_LOD_DISTANCE = 600.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
@@ -107,7 +108,9 @@ public final class TrafficRenderer {
             if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
 
             TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
-            ResolvedGeometry geometry = resolveGeometry(model);
+            boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
+                    && hasUsableFarLod(model);
+            ResolvedGeometry geometry = resolveGeometry(model, useFarLod);
 
             poses.pushPose();
             poses.translate(dx, dy, dz);
@@ -139,18 +142,35 @@ public final class TrafficRenderer {
 
     static List<TrafficSim.Ship> frameShips() { return frameShips; }
 
-    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
-        return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
+    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model, boolean farLod) {
+        String cacheKey = model.id() + (farLod ? ":far" : ":full");
+        return GEOMETRY_CACHE.computeIfAbsent(cacheKey, ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
-            List<ResolvedCube> resolved = model.cubes().stream().map(cube -> {
+            List<TrafficAssets.ModelCube> source = farLod ? model.lodFar() : model.cubes();
+            float scaleX = 1.0F, scaleY = 1.0F, scaleZ = 1.0F;
+            if (farLod) {
+                float maxX = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::x1).max().orElse(0);
+                float maxY = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::y1).max().orElse(0);
+                float maxZ = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::z1).max().orElse(0);
+                scaleX = (float) model.sizeX() / maxX;
+                scaleY = (float) model.sizeY() / maxY;
+                scaleZ = (float) model.sizeZ() / maxZ;
+            }
+            List<ResolvedCube> resolved = source.stream().map(cube -> {
+                TrafficAssets.ModelCube geometryCube = farLod
+                        ? new TrafficAssets.ModelCube(
+                                cube.x0() * scaleX, cube.y0() * scaleY, cube.z0() * scaleZ,
+                                cube.x1() * scaleX, cube.y1() * scaleY, cube.z1() * scaleZ,
+                                cube.texture(), cube.faces())
+                        : cube;
                 Map<String, TextureAtlasSprite> faceSprites = new HashMap<>();
-                for (String face : cube.faces()) {
-                    Identifier textureId = faceTextureId(cube.texture(), face);
+                for (String face : geometryCube.faces()) {
+                    Identifier textureId = faceTextureId(geometryCube.texture(), face);
                     TextureAtlasSprite sprite = minecraft.getAtlasManager()
                             .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                     faceSprites.put(face, sprite);
                 }
-                return new ResolvedCube(cube, Map.copyOf(faceSprites));
+                return new ResolvedCube(geometryCube, Map.copyOf(faceSprites));
             }).toList();
             Identifier atlasTexture = resolved.getFirst().faceSprites().values().iterator().next().atlasLocation();
             List<ResolvedCube> opaque = resolved.stream()
@@ -160,6 +180,20 @@ public final class TrafficRenderer {
             return new ResolvedGeometry(opaque, translucent,
                     RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
         });
+    }
+
+    static boolean hasUsableFarLod(TrafficAssets.ShipModel model) {
+        if (model.lodFar().isEmpty()) return false;
+        double maxX = 0, maxY = 0, maxZ = 0;
+        for (TrafficAssets.ModelCube cube : model.lodFar()) {
+            maxX = Math.max(maxX, cube.x1());
+            maxY = Math.max(maxY, cube.y1());
+            maxZ = Math.max(maxZ, cube.z1());
+        }
+        return maxX > 0 && maxY > 0 && maxZ > 0
+                && maxX <= model.sizeX() * 1.10
+                && maxY <= model.sizeY() * 1.10
+                && maxZ <= model.sizeZ() * 1.10;
     }
 
     /**
