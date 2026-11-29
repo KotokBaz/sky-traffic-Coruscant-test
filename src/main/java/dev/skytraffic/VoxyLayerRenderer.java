@@ -220,7 +220,8 @@ public final class VoxyLayerRenderer {
                 if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE) continue;
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE && !model.lodFar().isEmpty();
+                boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
+                        && hasUsableFarLod(model);
                 GpuMesh mesh = mesh(model, useFarLod);
                 if (mesh.vertexCount() == 0) continue;
 
@@ -343,14 +344,40 @@ public final class VoxyLayerRenderer {
         return shader;
     }
 
-    private static GpuMesh mesh(TrafficAssets.ShipModel model, boolean farLod) {
-        String key = model.id() + (farLod ? ":far" : ":full");
-        return MESHES.computeIfAbsent(key, ignored -> upload(farLod ? model.lodFar() : model.cubes()));
+    private static boolean hasUsableFarLod(TrafficAssets.ShipModel model) {
+        if (model.lodFar().isEmpty()) return false;
+        float maxX = 0, maxY = 0, maxZ = 0;
+        for (TrafficAssets.ModelCube cube : model.lodFar()) {
+            if (cube.x0() < -0.01F || cube.y0() < -0.01F || cube.z0() < -0.01F) return false;
+            maxX = Math.max(maxX, cube.x1());
+            maxY = Math.max(maxY, cube.y1());
+            maxZ = Math.max(maxZ, cube.z1());
+        }
+        // Some imported LODs were copied from another ship. Reject those
+        // rather than drawing a distant, incorrectly-sized silhouette.
+        return maxX > 0 && maxY > 0 && maxZ > 0
+                && maxX <= model.sizeX() * 1.10
+                && maxY <= model.sizeY() * 1.10
+                && maxZ <= model.sizeZ() * 1.10;
     }
 
-    private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
+    private static GpuMesh mesh(TrafficAssets.ShipModel model, boolean farLod) {
+        String key = model.id() + (farLod ? ":far" : ":full");
+        return MESHES.computeIfAbsent(key, ignored -> upload(farLod ? model.lodFar() : model.cubes(), model, farLod));
+    }
+
+    private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes, TrafficAssets.ShipModel model, boolean farLod) {
         FloatBuilder vertices = new FloatBuilder();
         Minecraft minecraft = Minecraft.getInstance();
+        float maxX = 1, maxY = 1, maxZ = 1;
+        if (farLod) {
+            maxX = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::x1).max().orElse(model.sizeX());
+            maxY = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::y1).max().orElse(model.sizeY());
+            maxZ = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::z1).max().orElse(model.sizeZ());
+        }
+        float scaleX = farLod ? (float) model.sizeX() / maxX : 1.0F;
+        float scaleY = farLod ? (float) model.sizeY() / maxY : 1.0F;
+        float scaleZ = farLod ? (float) model.sizeZ() / maxZ : 1.0F;
         for (TrafficAssets.ModelCube cube : cubes) {
             Identifier textureId;
             try {
@@ -360,8 +387,8 @@ public final class VoxyLayerRenderer {
             }
             TextureAtlasSprite sprite = minecraft.getAtlasManager()
                     .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
-            float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
-            float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
+            float x0 = cube.x0() * scaleX, y0 = cube.y0() * scaleY, z0 = cube.z0() * scaleZ;
+            float x1 = cube.x1() * scaleX, y1 = cube.y1() * scaleY, z1 = cube.z1() * scaleZ;
             Set<String> faces = cube.faces();
             if (faces.contains("west")) face(vertices, sprite, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
             if (faces.contains("east")) face(vertices, sprite, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
