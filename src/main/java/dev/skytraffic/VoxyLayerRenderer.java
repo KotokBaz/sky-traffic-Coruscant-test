@@ -21,7 +21,7 @@ import static org.lwjgl.opengl.GL30C.*;
  * target before renderOpaque returns. This renderer draws into that same target,
  * so the normal depth test lets distant terrain occlude traffic.
  */
-final class VoxyLayerRenderer {
+public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
     private static final double FAR_LOD_DISTANCE_SQ = 512.0 * 512.0;
@@ -35,7 +35,7 @@ final class VoxyLayerRenderer {
 
     private VoxyLayerRenderer() { }
 
-    static void render(Object viewport) {
+    public static void render(Object viewport) {
         if (failed || viewport == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         if (assets == null || assets.lanes().isEmpty()) return;
