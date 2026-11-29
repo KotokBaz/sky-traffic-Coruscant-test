@@ -200,6 +200,7 @@ public final class VoxyLayerRenderer {
             if (atlasTexture == 0) throw new IllegalStateException("Could not resolve Minecraft block atlas texture");
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, atlasTexture);
+            glBindSampler(1, 0);
             glActiveTexture(GL_TEXTURE0);
 
             List<TrafficSim.Ship> orderedShips = ships.stream()
