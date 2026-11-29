@@ -1,5 +1,6 @@
 package dev.skytraffic;
 
+import com.mojang.renderpearl.backend.opengl.GlTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -128,6 +129,7 @@ public final class VoxyLayerRenderer {
             int farClipMode = readFarClipMode(voxySystem, depthCompare);
             draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ,
                     depthCompare, farClipMode, sceneDepthTexture);
+            statDrawnFrames++;
             lastSuccessfulRenderNanos = System.nanoTime();
             consecutiveFailures = 0;
             retryAfterNanos = 0L;
@@ -289,15 +291,12 @@ public final class VoxyLayerRenderer {
             glBindSampler(1, 0);
             glActiveTexture(GL_TEXTURE0);
 
-            List<TrafficSim.Ship> orderedShips = ships.stream()
-                    .sorted(Comparator.comparingDouble((TrafficSim.Ship ship) -> {
-                        double x = ship.x() - cameraX, y = ship.y() - cameraY, z = ship.z() - cameraZ;
-                        return x * x + y * y + z * z;
-                    }).reversed())
-                    .toList();
-
-            List<DrawCommand> commands = new ArrayList<>();
-            for (TrafficSim.Ship ship : orderedShips) {
+            // Build commands directly from the immutable frame snapshot. Sorting
+            // commands avoids allocating a second, sorted ship list every hook call.
+            List<DrawCommand> commands = new ArrayList<>(ships.size());
+            double nearest = Double.MAX_VALUE;
+            double farthest = 0.0;
+            for (TrafficSim.Ship ship : ships) {
                 if (ship.scale() <= 0.001) continue;
 
                 double dx = ship.x() - cameraX;
@@ -316,8 +315,16 @@ public final class VoxyLayerRenderer {
                         .rotateY((float) (-Math.PI / 2.0))
                         .scale((float) ship.scale())
                         .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
-                commands.add(new DrawCommand(mesh, mvp));
+                commands.add(new DrawCommand(mesh, mvp, 0.0F, 1.0F, distanceSq));
+                double distance = Math.sqrt(distanceSq);
+                nearest = Math.min(nearest, distance);
+                farthest = Math.max(farthest, distance);
             }
+            commands.sort(Comparator.comparingDouble(DrawCommand::distanceSq).reversed());
+            statTotalShips = ships.size();
+            statDrawnShips = commands.size();
+            statNearest = commands.isEmpty() ? -1.0 : nearest;
+            statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
             // Voxy's scene depth is checked explicitly in the fragment shader.
             // The destination depth may be stale when Iris owns composition.
@@ -524,7 +531,7 @@ public final class VoxyLayerRenderer {
                     .scale((float) ship.scale())
                     .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
             float[] light = TrafficRenderer.skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
-            commands.add(new DrawCommand(mesh, mvp, light[0], light[1]));
+            commands.add(new DrawCommand(mesh, mvp, light[0], light[1], distanceSq));
             double distance = Math.sqrt(distanceSq);
             nearest = Math.min(nearest, distance);
             farthest = Math.max(farthest, distance);
@@ -913,45 +920,28 @@ public final class VoxyLayerRenderer {
     }
 
     private static int blockAtlasTextureId() {
-        try {
-            Object textureManager = Minecraft.class.getMethod("getTextureManager").invoke(Minecraft.getInstance());
-            Object texture = null;
-            for (Method method : textureManager.getClass().getMethods()) {
-                if (method.getName().equals("getTexture") && method.getParameterCount() == 1
-                        && method.getParameterTypes()[0].isAssignableFrom(Identifier.class)) {
-                    texture = method.invoke(textureManager, TextureAtlas.LOCATION_BLOCKS);
-                    break;
-                }
-            }
-            if (texture == null) return 0;
-            for (String methodName : List.of("getId", "getTextureId", "getGlId")) {
-                try {
-                    Object value = texture.getClass().getMethod(methodName).invoke(texture);
-                    if (value instanceof Number number) return number.intValue();
-                } catch (ReflectiveOperationException ignored) { }
-            }
-            Class<?> type = texture.getClass();
-            while (type != null) {
-                for (String fieldName : List.of("id", "glId", "textureId")) {
-                    try {
-                        var field = type.getDeclaredField(fieldName);
-                        field.setAccessible(true);
-                        Object value = field.get(texture);
-                        if (value instanceof Number number) return number.intValue();
-                    } catch (ReflectiveOperationException ignored) { }
-                }
-                type = type.getSuperclass();
-            }
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not resolve block atlas GL texture", error);
+        // Minecraft 26.3 moved atlas ownership to AtlasManager and GPU textures
+        // to RenderPearl. Voxy's custom pass is OpenGL, so unwrap the active
+        // OpenGL backend texture directly instead of probing obsolete methods.
+        var atlas = Minecraft.getInstance().getAtlasManager()
+                .getAtlasOrThrow(TextureAtlas.LOCATION_BLOCKS);
+        var texture = atlas.getTexture();
+        if (texture instanceof GlTexture glTexture && !glTexture.isClosed()) {
+            return glTexture.glId();
         }
+
+        LOGGER.warn("Sky Traffic Voxy renderer requires the OpenGL texture backend; block atlas is {}",
+                texture == null ? "not initialized" : texture.getClass().getName());
         return 0;
     }
 
     private record MeshPart(int vao, int vbo, int vertexCount) { }
     private record GpuMesh(MeshPart opaque, MeshPart translucent) { }
-    private record DrawCommand(GpuMesh mesh, Matrix4f mvp, float blockLight, float skyLight) {
-        DrawCommand(GpuMesh mesh, Matrix4f mvp) { this(mesh, mvp, 0.0F, 1.0F); }
+    private record DrawCommand(GpuMesh mesh, Matrix4f mvp, float blockLight, float skyLight,
+                               double distanceSq) {
+        DrawCommand(GpuMesh mesh, Matrix4f mvp) {
+            this(mesh, mvp, 0.0F, 1.0F, 0.0);
+        }
     }
 
     private static final class FloatBuilder {
