@@ -11,27 +11,28 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
-/**
- * Loads immutable traffic definitions and model metadata from the mod jar.
- * Rendering is deliberately kept separate from asset parsing.
- */
+/** Loads immutable traffic definitions and model geometry from the mod jar. */
 public final class TrafficAssets {
-    private final JsonObject config;
     private final List<ShipModel> models;
-    private final JsonArray lanes;
+    private final List<Lane> lanes;
+    private final double speedBlocksPerTick;
 
-    private TrafficAssets(JsonObject config, List<ShipModel> models, JsonArray lanes) {
-        this.config = config;
+    private TrafficAssets(List<ShipModel> models, List<Lane> lanes, double speedBlocksPerTick) {
         this.models = List.copyOf(models);
-        this.lanes = lanes;
+        this.lanes = List.copyOf(lanes);
+        this.speedBlocksPerTick = speedBlocksPerTick;
     }
 
     public static TrafficAssets load() {
         try {
             JsonObject config = readObject("traffic.json");
-            JsonArray modelDefs = requiredArray(config, "models");
+            double speed = config.get("speedBlocksPerTick").getAsDouble();
+
             List<ShipModel> models = new ArrayList<>();
+            JsonArray modelDefs = requiredArray(config, "models");
             for (JsonElement element : modelDefs) {
                 JsonObject def = element.getAsJsonObject();
                 String id = def.get("id").getAsString();
@@ -41,23 +42,59 @@ public final class TrafficAssets {
                     throw new IllegalStateException("Unsupported model format: " + resource);
                 }
                 JsonArray size = requiredArray(model, "size");
-                JsonArray cubes = requiredArray(model, "cubes");
+                List<ModelCube> cubes = readCubes(requiredArray(model, "cubes"));
+                List<ModelCube> lodFar = model.has("lodFar")
+                        ? readCubes(requiredArray(model, "lodFar")) : List.of();
                 models.add(new ShipModel(id, resource,
-                        size.get(0).getAsDouble(),
-                        size.get(1).getAsDouble(),
-                        size.get(2).getAsDouble(),
-                        cubes.size()));
+                        size.get(0).getAsDouble(), size.get(1).getAsDouble(), size.get(2).getAsDouble(),
+                        cubes, lodFar));
             }
-            JsonArray lanes = requiredArray(config, "lanes");
+
+            double[] weights = new double[models.size()];
+            for (int i = 0; i < modelDefs.size(); i++) {
+                weights[i] = modelDefs.get(i).getAsJsonObject().get("weight").getAsDouble();
+            }
+
+            List<Lane> lanes = new ArrayList<>();
+            for (JsonElement element : requiredArray(config, "lanes")) {
+                JsonObject lane = element.getAsJsonObject();
+                JsonArray from = requiredArray(lane, "from");
+                JsonArray to = requiredArray(lane, "to");
+                lanes.add(new Lane(
+                        lane.get("id").getAsString(),
+                        from.get(0).getAsDouble(), from.get(1).getAsDouble(), from.get(2).getAsDouble(),
+                        to.get(0).getAsDouble(), to.get(1).getAsDouble(), to.get(2).getAsDouble(),
+                        lane.get("marginBlocks").getAsDouble(),
+                        lane.get("spacing").getAsDouble(),
+                        lane.get("seed").getAsLong(),
+                        lane.get("phase").getAsDouble(),
+                        weights.clone()));
+            }
             if (lanes.isEmpty()) throw new IllegalStateException("traffic.json has no lanes");
-            return new TrafficAssets(config, models, lanes);
+            return new TrafficAssets(models, lanes, speed);
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Could not load Sky Traffic assets", exception);
         }
     }
 
+    private static List<ModelCube> readCubes(JsonArray array) {
+        List<ModelCube> result = new ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            JsonObject cube = element.getAsJsonObject();
+            JsonArray from = requiredArray(cube, "from");
+            JsonArray to = requiredArray(cube, "to");
+            Set<String> faces = requiredArray(cube, "faces").asList().stream()
+                    .map(JsonElement::getAsString).collect(Collectors.toUnmodifiableSet());
+            result.add(new ModelCube(
+                    from.get(0).getAsFloat(), from.get(1).getAsFloat(), from.get(2).getAsFloat(),
+                    to.get(0).getAsFloat(), to.get(1).getAsFloat(), to.get(2).getAsFloat(),
+                    cube.get("tex").getAsString(), faces));
+        }
+        return List.copyOf(result);
+    }
+
     private static JsonObject readObject(String path) throws IOException {
-        try (InputStream stream = SkyTrafficClient.class.getClassLoader().getResourceAsStream(path)) {
+        try (InputStream stream = TrafficAssets.class.getClassLoader().getResourceAsStream(path)) {
             if (stream == null) throw new IOException("Missing mod resource: " + path);
             try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
                 return JsonParser.parseReader(reader).getAsJsonObject();
@@ -76,8 +113,17 @@ public final class TrafficAssets {
     public int modelCount() { return models.size(); }
     public int laneCount() { return lanes.size(); }
     public List<ShipModel> models() { return models; }
-    public JsonObject config() { return config; }
+    public List<Lane> lanes() { return lanes; }
+    public double speedBlocksPerTick() { return speedBlocksPerTick; }
+
+    public record ModelCube(float x0, float y0, float z0, float x1, float y1, float z1,
+                            String texture, Set<String> faces) { }
 
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
-                            double sizeZ, int cubeCount) { }
+                            double sizeZ, List<ModelCube> cubes, List<ModelCube> lodFar) {
+        public ShipModel {
+            cubes = List.copyOf(cubes);
+            lodFar = List.copyOf(lodFar);
+        }
+    }
 }
