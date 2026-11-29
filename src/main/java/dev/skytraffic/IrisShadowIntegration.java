@@ -37,9 +37,10 @@ public final class IrisShadowIntegration {
                             };
                         }
                         if ("renderShadow".equals(method.getName()) && args != null && args.length >= 6) {
+                            // Iris callback order is model-view first, projection second.
                             VoxyLayerRenderer.renderShadow(
-                                    (Matrix4f) args[0],
                                     (Matrix4f) args[1],
+                                    (Matrix4f) args[0],
                                     ((Number) args[2]).doubleValue(),
                                     ((Number) args[3]).doubleValue(),
                                     ((Number) args[4]).doubleValue());
