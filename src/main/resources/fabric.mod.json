@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "skytraffic",
+  "version": "${version}",
+  "name": "Sky Traffic",
+  "description": "Deterministic distant air traffic for large Minecraft cities.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.skytraffic.SkyTrafficClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
