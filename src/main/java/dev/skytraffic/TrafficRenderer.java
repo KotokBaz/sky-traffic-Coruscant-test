@@ -178,7 +178,7 @@ public final class TrafficRenderer {
             float v0 = sprite.getV0(), v1 = sprite.getV1();
 
             if (cube.faces().contains("west")) {
-                quad(buffer, pose, sprite, packedLight, alpha, alpha, -1, 0, 0,
+                quad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
