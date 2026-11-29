@@ -26,6 +26,7 @@ public final class TrafficRenderer {
     private static final double FAR_LOD_DISTANCE_SQ = 280.0 * 280.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
+    private static volatile double lastRenderTime;
 
     private TrafficRenderer() { }
 
@@ -43,6 +44,7 @@ public final class TrafficRenderer {
         double cameraY = camera.y;
         double cameraZ = camera.z;
         double time = context.levelState().gameTime + context.levelState().worldPartialTicks;
+        lastRenderTime = time;
 
         PoseStack poses = context.poseStack();
         for (Lane lane : current.lanes()) {
@@ -77,6 +79,10 @@ public final class TrafficRenderer {
             }
         }
     }
+
+    static TrafficAssets assets() { return assets; }
+
+    static double renderTime() { return lastRenderTime; }
 
     private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model, boolean farLod) {
         String key = model.id() + (farLod ? ":far" : ":near");
