@@ -12,6 +12,7 @@ public final class SkyTrafficClient implements ClientModInitializer {
     public void onInitializeClient() {
         TrafficAssets assets = TrafficAssets.load();
         TrafficRenderer.register(assets);
+        IrisShadowIntegration.register();
         LOGGER.info("Sky Traffic initialized: {} ship models, {} traffic lanes; renderer registered",
                 assets.modelCount(), assets.laneCount());
     }
