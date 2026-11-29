@@ -16,11 +16,7 @@ import static org.lwjgl.opengl.GL15C.*;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL30C.*;
 
-/**
- * Optional Voxy bridge. Voxy composites its LOD depth into the active terrain
- * target before renderOpaque returns. This renderer draws into that same target,
- * so the normal depth test lets distant terrain occlude traffic.
- */
+/** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
@@ -32,19 +28,20 @@ public final class VoxyLayerRenderer {
     private static int mvpLocation;
     private static int colorLocation;
     private static boolean failed;
-    private static volatile long lastHookNanos;
+    private static volatile long lastSuccessfulRenderNanos;
 
     private VoxyLayerRenderer() { }
 
+    /** Vanilla rendering is suppressed only after the Voxy draw actually succeeds. */
     public static boolean isActive() {
-        return System.nanoTime() - lastHookNanos < 1_000_000_000L;
+        return !failed && System.nanoTime() - lastSuccessfulRenderNanos < 1_000_000_000L;
     }
 
     public static void render(Object viewport) {
         if (failed || viewport == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
-        if (assets == null || assets.lanes().isEmpty()) return;
-        lastHookNanos = System.nanoTime();
+        List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
+        if (assets == null || ships.isEmpty()) return;
 
         try {
             Matrix4f projection = (Matrix4f) field(viewport, "projection");
@@ -52,10 +49,11 @@ public final class VoxyLayerRenderer {
             double cameraX = ((Number) field(viewport, "cameraX")).doubleValue();
             double cameraY = ((Number) field(viewport, "cameraY")).doubleValue();
             double cameraZ = ((Number) field(viewport, "cameraZ")).doubleValue();
-            draw(assets, projection, modelView, cameraX, cameraY, cameraZ);
+            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ);
+            lastSuccessfulRenderNanos = System.nanoTime();
         } catch (Throwable error) {
             failed = true;
-            LOGGER.error("Sky Traffic Voxy layer disabled after an error", error);
+            LOGGER.error("Sky Traffic Voxy layer disabled after an error; vanilla rendering will remain enabled", error);
         }
     }
 
@@ -64,7 +62,8 @@ public final class VoxyLayerRenderer {
         return field.get(owner);
     }
 
-    private static void draw(TrafficAssets assets, Matrix4f projection, Matrix4f modelView,
+    private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
+                             Matrix4f projection, Matrix4f modelView,
                              double cameraX, double cameraY, double cameraZ) {
         ensureProgram();
 
@@ -86,38 +85,34 @@ public final class VoxyLayerRenderer {
             glUseProgram(program);
             glUniform4f(colorLocation, SHIP_COLOR[0], SHIP_COLOR[1], SHIP_COLOR[2], SHIP_COLOR[3]);
 
-            double time = TrafficRenderer.renderTime();
-            for (Lane lane : assets.lanes()) {
-                for (int i = 0; i < lane.shipCount(); i++) {
-                    TrafficSim.Ship ship = TrafficSim.compute(lane, i, time, assets.speedBlocksPerTick());
-                    if (ship.scale() <= 0.001) continue;
+            for (TrafficSim.Ship ship : ships) {
+                if (ship.scale() <= 0.001) continue;
 
-                    double dx = ship.x() - cameraX;
-                    double dy = ship.y() - cameraY;
-                    double dz = ship.z() - cameraZ;
-                    double distanceSq = dx * dx + dy * dy + dz * dz;
-                    if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
+                double dx = ship.x() - cameraX;
+                double dy = ship.y() - cameraY;
+                double dz = ship.z() - cameraZ;
+                double distanceSq = dx * dx + dy * dy + dz * dz;
+                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
 
-                    TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                    boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
-                            && model.id().equals("ship_01") && !model.lodFar().isEmpty();
-                    GpuMesh mesh = mesh(model, farLod);
-                    if (mesh.vertexCount() == 0) continue;
+                TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
+                boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
+                        && model.id().equals("ship_01") && !model.lodFar().isEmpty();
+                GpuMesh mesh = mesh(model, farLod);
+                if (mesh.vertexCount() == 0) continue;
 
-                    Matrix4f mvp = new Matrix4f(projection)
-                            .mul(modelView)
-                            .translate((float) dx, (float) dy, (float) dz)
-                            .rotateY((float) (-Math.PI / 2.0))
-                            .scale((float) ship.scale())
-                            .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
+                Matrix4f mvp = new Matrix4f(projection)
+                        .mul(modelView)
+                        .translate((float) dx, (float) dy, (float) dz)
+                        .rotateY((float) (-Math.PI / 2.0))
+                        .scale((float) ship.scale())
+                        .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
 
-                    try (MemoryStack stack = MemoryStack.stackPush()) {
-                        FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
-                        glUniformMatrix4fv(mvpLocation, false, matrix);
-                    }
-                    glBindVertexArray(mesh.vao());
-                    glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount());
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
+                    glUniformMatrix4fv(mvpLocation, false, matrix);
                 }
+                glBindVertexArray(mesh.vao());
+                glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount());
             }
         } finally {
             glDepthFunc(oldDepthFunc);

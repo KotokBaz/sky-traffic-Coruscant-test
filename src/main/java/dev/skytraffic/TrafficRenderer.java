@@ -3,9 +3,11 @@ package dev.skytraffic;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -20,70 +22,98 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Renders the converted Axiom cube geometry with the original Minecraft block sprites. */
+/** Renders client-side traffic entities using cached model geometry. */
 public final class TrafficRenderer {
     private static final double MAX_RENDER_DISTANCE = 640.0;
     private static final double FAR_LOD_DISTANCE_SQ = 280.0 * 280.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
-    private static volatile double lastRenderTime;
+    private static ClientLevel boundLevel;
+    private static TrafficEntityManager entityManager;
+    private static volatile List<TrafficSim.Ship> frameShips = List.of();
 
     private TrafficRenderer() { }
 
     public static void register(TrafficAssets loadedAssets) {
         assets = loadedAssets;
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            ClientLevel level = client.level;
+            if (level == null) {
+                boundLevel = null;
+                entityManager = null;
+                frameShips = List.of();
+                return;
+            }
+            ensureEntityManager(level, level.getGameTime());
+            entityManager.tick(level.getGameTime());
+        });
         LevelRenderEvents.COLLECT_SUBMITS.register(TrafficRenderer::render);
+    }
+
+    private static void ensureEntityManager(ClientLevel level, long gameTime) {
+        if (level == null) return;
+        if (entityManager == null || boundLevel != level) {
+            boundLevel = level;
+            entityManager = new TrafficEntityManager(assets, gameTime);
+            frameShips = List.of();
+            SkyTrafficClient.LOGGER.info("Created {} client-side traffic entities", entityManager.size());
+        }
     }
 
     private static void render(LevelRenderContext context) {
         TrafficAssets current = assets;
         if (current == null || current.lanes().isEmpty()) return;
 
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel level = minecraft.level;
+        if (level == null) return;
+        ensureEntityManager(level, context.levelState().gameTime);
+        entityManager.tick(context.levelState().gameTime);
+
+        List<TrafficSim.Ship> ships = entityManager.snapshot(context.levelState().worldPartialTicks);
+        frameShips = ships;
+
         Vec3 camera = context.levelState().cameraRenderState.pos;
         double cameraX = camera.x;
         double cameraY = camera.y;
         double cameraZ = camera.z;
-        double time = context.levelState().gameTime + context.levelState().worldPartialTicks;
-        lastRenderTime = time;
+
+        // Voxy uses the exact same interpolated ship states for this frame.
         if (VoxyLayerRenderer.isActive()) return;
 
         PoseStack poses = context.poseStack();
-        for (Lane lane : current.lanes()) {
-            int count = lane.shipCount();
-            for (int i = 0; i < count; i++) {
-                TrafficSim.Ship ship = TrafficSim.compute(lane, i, time, current.speedBlocksPerTick());
-                if (ship.scale() <= 0.001) continue;
+        for (TrafficSim.Ship ship : ships) {
+            if (ship.scale() <= 0.001) continue;
 
-                double dx = ship.x() - cameraX;
-                double dy = ship.y() - cameraY;
-                double dz = ship.z() - cameraZ;
-                double distanceSq = dx * dx + dy * dy + dz * dz;
-                if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
+            double dx = ship.x() - cameraX;
+            double dy = ship.y() - cameraY;
+            double dz = ship.z() - cameraZ;
+            double distanceSq = dx * dx + dy * dy + dz * dz;
+            if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
 
-                TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
-                boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
-                        && model.id().equals("ship_01") && !model.lodFar().isEmpty();
-                ResolvedGeometry geometry = resolveGeometry(model, farLod);
+            TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
+            boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
+                    && model.id().equals("ship_01") && !model.lodFar().isEmpty();
+            ResolvedGeometry geometry = resolveGeometry(model, farLod);
 
-                poses.pushPose();
-                poses.translate(dx, dy, dz);
-                // Source models have their length on local +X; the route is +Z.
-                poses.rotateDegrees(Axis.YP, -90.0F);
-                float scale = (float) ship.scale();
-                poses.scale(scale, scale, scale);
-                poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
+            poses.pushPose();
+            poses.translate(dx, dy, dz);
+            // Source models have their length on local +X; the route is +Z.
+            poses.rotateDegrees(Axis.YP, -90.0F);
+            float scale = (float) ship.scale();
+            poses.scale(scale, scale, scale);
+            poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
 
-                context.submitNodeCollector().submitCustomGeometry(
-                        poses, geometry.renderType(),
-                        (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer));
-                poses.popPose();
-            }
+            context.submitNodeCollector().submitCustomGeometry(
+                    poses, geometry.renderType(),
+                    (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer));
+            poses.popPose();
         }
     }
 
     static TrafficAssets assets() { return assets; }
 
-    static double renderTime() { return lastRenderTime; }
+    static List<TrafficSim.Ship> frameShips() { return frameShips; }
 
     private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model, boolean farLod) {
         String key = model.id() + (farLod ? ":far" : ":near");
