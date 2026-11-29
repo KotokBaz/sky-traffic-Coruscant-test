@@ -41,6 +41,7 @@ public final class VoxyLayerRenderer {
     private static final double VANILLA_HANDOFF_DISTANCE = 384.0;
     private static final float[] SHIP_COLOR = {1.0F, 1.0F, 1.0F, 1.0F};
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
+    private static TextureAtlas cachedBlockAtlas;
 
     private static int program;
     private static int mvpLocation;
@@ -920,11 +921,28 @@ public final class VoxyLayerRenderer {
     }
 
     private static int blockAtlasTextureId() {
-        // Minecraft 26.3 moved atlas ownership to AtlasManager and GPU textures
-        // to RenderPearl. Voxy's custom pass is OpenGL, so unwrap the active
-        // OpenGL backend texture directly instead of probing obsolete methods.
-        var atlas = Minecraft.getInstance().getAtlasManager()
-                .getAtlasOrThrow(TextureAtlas.LOCATION_BLOCKS);
+        // In 26.3 AtlasManager.getAtlasOrThrow expects an atlas ID, while
+        // TextureAtlas.LOCATION_BLOCKS is the atlas texture resource ID.
+        // Resolve the atlas by its actual texture location instead.
+        var manager = Minecraft.getInstance().getAtlasManager();
+        TextureAtlas atlas = cachedBlockAtlas;
+        if (atlas == null || !(atlas.getTexture() instanceof GlTexture cachedTexture)
+                || cachedTexture.isClosed()) {
+            TextureAtlas[] found = new TextureAtlas[1];
+            manager.forEach((atlasId, candidate) -> {
+                if (TextureAtlas.LOCATION_BLOCKS.equals(candidate.location())) {
+                    found[0] = candidate;
+                }
+            });
+            atlas = found[0];
+            cachedBlockAtlas = atlas;
+        }
+
+        if (atlas == null) {
+            LOGGER.warn("Sky Traffic could not find the block atlas in AtlasManager");
+            return 0;
+        }
+
         var texture = atlas.getTexture();
         if (texture instanceof GlTexture glTexture && !glTexture.isClosed()) {
             return glTexture.glId();
