@@ -47,6 +47,9 @@ public final class VoxyLayerRenderer {
     private static int mvpLocation;
     private static int colorLocation;
     private static int sceneDepthLocation;
+    private static int sourceDepthLocation;
+    private static int sourceDepthEnabledLocation;
+    private static int destinationDepthCompareLocation;
     private static int viewportOriginLocation;
     private static int viewportSizeLocation;
     private static int depthCompareLocation;
@@ -132,7 +135,7 @@ public final class VoxyLayerRenderer {
             if (sceneDepthTexture == 0) return;
             int farClipMode = readFarClipMode(voxySystem, depthCompare);
             draw(assets, ships, projection, vanillaProjection, modelView, cameraX, cameraY, cameraZ,
-                    depthCompare, farClipMode, sceneDepthTexture);
+                    depthCompare, farClipMode, sceneDepthTexture, sourceDepthTexture);
             statDrawnFrames++;
             lastSuccessfulRenderNanos = System.nanoTime();
             consecutiveFailures = 0;
@@ -231,7 +234,7 @@ public final class VoxyLayerRenderer {
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
                              Matrix4f projection, Matrix4f vanillaProjection, Matrix4f modelView,
                              double cameraX, double cameraY, double cameraZ,
-                             int depthCompare, int farClipMode, int sceneDepthTexture) {
+                             int depthCompare, int farClipMode, int sceneDepthTexture, int sourceDepthTexture) {
         ensureProgram();
 
         int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
@@ -258,6 +261,8 @@ public final class VoxyLayerRenderer {
         int oldSampler0;
         int oldTexture1;
         int oldSampler1;
+        int oldTexture2;
+        int oldSampler2;
         int[] oldViewport = new int[4];
         int[] oldScissorBox = new int[4];
         glGetIntegerv(GL_VIEWPORT, oldViewport);
@@ -269,6 +274,9 @@ public final class VoxyLayerRenderer {
         glActiveTexture(GL_TEXTURE1);
         oldTexture1 = glGetInteger(GL_TEXTURE_BINDING_2D);
         oldSampler1 = glGetIntegeri(GL_SAMPLER_BINDING, 1);
+        glActiveTexture(GL_TEXTURE2);
+        oldTexture2 = glGetInteger(GL_TEXTURE_BINDING_2D);
+        oldSampler2 = glGetIntegeri(GL_SAMPLER_BINDING, 2);
 
         try {
             // Voxy restores the destination framebuffer after writing its depth
@@ -286,6 +294,9 @@ public final class VoxyLayerRenderer {
             glUseProgram(program);
             glUniform4f(colorLocation, SHIP_COLOR[0], SHIP_COLOR[1], SHIP_COLOR[2], SHIP_COLOR[3]);
             glUniform1i(sceneDepthLocation, 0);
+            glUniform1i(sourceDepthLocation, 2);
+            glUniform1i(sourceDepthEnabledLocation, sourceDepthTexture == 0 ? 0 : 1);
+            glUniform1i(destinationDepthCompareLocation, destinationDepthCompare);
             glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
             glUniform2f(viewportSizeLocation, oldViewport[2], oldViewport[3]);
             glUniform1i(depthCompareLocation, depthCompare);
@@ -296,6 +307,9 @@ public final class VoxyLayerRenderer {
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, atlasTexture);
             glBindSampler(1, 0);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, sourceDepthTexture);
+            glBindSampler(2, depthSampler);
             glActiveTexture(GL_TEXTURE0);
 
             // Build commands directly from the immutable frame snapshot. Sorting
@@ -354,6 +368,9 @@ public final class VoxyLayerRenderer {
             glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
             glScissor(oldScissorBox[0], oldScissorBox[1], oldScissorBox[2], oldScissorBox[3]);
             if (scissorWasEnabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, oldTexture2);
+            glBindSampler(2, oldSampler2);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, oldTexture1);
             glBindSampler(1, oldSampler1);
@@ -785,6 +802,9 @@ public final class VoxyLayerRenderer {
                 #version 330 core
                 uniform vec4 uColor;
                 uniform sampler2D uSceneDepth;
+        uniform sampler2D uSourceDepth;
+        uniform int uHasSourceDepth;
+        uniform int uDestinationDepthCompare;
                 uniform sampler2D uBlockAtlas;
                 uniform vec2 uViewportOrigin;
                 uniform vec2 uViewportSize;
@@ -799,6 +819,15 @@ public final class VoxyLayerRenderer {
                     // GL_LEQUAL for normal depth, GL_GEQUAL for reverse-Z.
                     if (uDepthCompare == 515 && gl_FragCoord.z > sceneDepth + 0.000002) discard;
                     if (uDepthCompare == 518 && gl_FragCoord.z < sceneDepth - 0.000002) discard;
+                    // The input depth texture is in vanillaProjection space, whereas
+                    // Voxy's opaque attachment uses its own projection. Test both
+                    // independently so vanilla terrain and distant LOD terrain each
+                    // occlude traffic in their own depth convention.
+                    if (uHasSourceDepth != 0) {
+                        float sourceDepth = texture(uSourceDepth, uv).r;
+                        if (uDestinationDepthCompare == 515 && vDestinationDepth > sourceDepth + 0.000002) discard;
+                        if (uDestinationDepthCompare == 518 && vDestinationDepth < sourceDepth - 0.000002) discard;
+                    }
 
                     // Use vanilla-projected depth for the destination framebuffer,
                     // while gl_FragCoord above remains in Voxy's projection space.
@@ -831,6 +860,9 @@ public final class VoxyLayerRenderer {
         mvpLocation = glGetUniformLocation(program, "uMvp");
         colorLocation = glGetUniformLocation(program, "uColor");
         sceneDepthLocation = glGetUniformLocation(program, "uSceneDepth");
+        sourceDepthLocation = glGetUniformLocation(program, "uSourceDepth");
+        sourceDepthEnabledLocation = glGetUniformLocation(program, "uHasSourceDepth");
+        destinationDepthCompareLocation = glGetUniformLocation(program, "uDestinationDepthCompare");
         viewportOriginLocation = glGetUniformLocation(program, "uViewportOrigin");
         viewportSizeLocation = glGetUniformLocation(program, "uViewportSize");
         depthCompareLocation = glGetUniformLocation(program, "uDepthCompare");
