@@ -178,7 +178,7 @@ public final class TrafficRenderer {
             float v0 = sprite.getV0(), v1 = sprite.getV1();
 
             if (cube.faces().contains("west")) {
-                quad(buffer, pose, sprite, packedLight, -1, 0, 0,
+                quad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
@@ -210,13 +210,13 @@ public final class TrafficRenderer {
         }
     }
 
-    private static void quad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite, int packedLight,
+    private static void quad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite, int packedLight, int alpha,
                              float nx, float ny, float nz,
                              float ax, float ay, float az, float au, float av,
                              float bx, float by, float bz, float bu, float bv,
                              float cx, float cy, float cz, float cu, float cv,
                              float dx, float dy, float dz, float du, float dv) {
-        vertex(buffer, pose, ax, ay, az, au, av, nx, ny, nz, packedLight);
+        vertex(buffer, pose, ax, ay, az, au, av, nx, ny, nz, packedLight, alpha);
         vertex(buffer, pose, bx, by, bz, bu, bv, nx, ny, nz, packedLight);
         vertex(buffer, pose, cx, cy, cz, cu, cv, nx, ny, nz, packedLight);
         vertex(buffer, pose, dx, dy, dz, du, dv, nx, ny, nz, packedLight);
@@ -224,7 +224,7 @@ public final class TrafficRenderer {
 
     private static void vertex(VertexConsumer buffer, PoseStack.Pose pose,
                                float x, float y, float z, float u, float v,
-                               float nx, float ny, float nz, int packedLight) {
+                               float nx, float ny, float nz, int packedLight, int alpha) {
         buffer.addVertex(pose, x, y, z)
                 .setColor((alpha << 24) | 0x00FFFFFF)
                 .setUv(u, v)
