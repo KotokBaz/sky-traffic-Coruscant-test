@@ -140,27 +140,27 @@ public final class TrafficRenderer {
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
             if (cube.faces().contains("east")) {
-                quad(buffer, pose, sprite, 1, 0, 0,
+                quad(buffer, pose, sprite, packedLight, 1, 0, 0,
                         x1,y0,z1, u0,v1, x1,y0,z0, u1,v1,
                         x1,y1,z0, u1,v0, x1,y1,z1, u0,v0);
             }
             if (cube.faces().contains("down")) {
-                quad(buffer, pose, sprite, 0, -1, 0,
+                quad(buffer, pose, sprite, packedLight, 0, -1, 0,
                         x0,y0,z1, u0,v1, x0,y0,z0, u0,v0,
                         x1,y0,z0, u1,v0, x1,y0,z1, u1,v1);
             }
             if (cube.faces().contains("up")) {
-                quad(buffer, pose, sprite, 0, 1, 0,
+                quad(buffer, pose, sprite, packedLight, 0, 1, 0,
                         x0,y1,z0, u0,v1, x0,y1,z1, u0,v0,
                         x1,y1,z1, u1,v0, x1,y1,z0, u1,v1);
             }
             if (cube.faces().contains("north")) {
-                quad(buffer, pose, sprite, 0, 0, -1,
+                quad(buffer, pose, sprite, packedLight, 0, 0, -1,
                         x1,y0,z0, u0,v1, x0,y0,z0, u1,v1,
                         x0,y1,z0, u1,v0, x1,y1,z0, u0,v0);
             }
             if (cube.faces().contains("south")) {
-                quad(buffer, pose, sprite, 0, 0, 1,
+                quad(buffer, pose, sprite, packedLight, 0, 0, 1,
                         x0,y0,z1, u0,v1, x1,y0,z1, u1,v1,
                         x1,y1,z1, u1,v0, x0,y1,z1, u0,v0);
             }
@@ -174,9 +174,9 @@ public final class TrafficRenderer {
                              float cx, float cy, float cz, float cu, float cv,
                              float dx, float dy, float dz, float du, float dv) {
         vertex(buffer, pose, ax, ay, az, au, av, nx, ny, nz, packedLight);
-        vertex(buffer, pose, bx, by, bz, bu, bv, nx, ny, nz);
-        vertex(buffer, pose, cx, cy, cz, cu, cv, nx, ny, nz);
-        vertex(buffer, pose, dx, dy, dz, du, dv, nx, ny, nz);
+        vertex(buffer, pose, bx, by, bz, bu, bv, nx, ny, nz, packedLight);
+        vertex(buffer, pose, cx, cy, cz, cu, cv, nx, ny, nz, packedLight);
+        vertex(buffer, pose, dx, dy, dz, du, dv, nx, ny, nz, packedLight);
     }
 
     private static void vertex(VertexConsumer buffer, PoseStack.Pose pose,
