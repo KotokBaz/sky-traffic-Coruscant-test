@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Renders client-side traffic entities using cached model geometry. */
 public final class TrafficRenderer {
-    private static final double MAX_RENDER_DISTANCE = 384.0;
+    private static final double MAX_RENDER_DISTANCE = 8192.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
