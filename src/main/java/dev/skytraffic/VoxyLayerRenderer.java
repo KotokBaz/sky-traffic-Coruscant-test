@@ -41,10 +41,10 @@ public final class VoxyLayerRenderer {
     }
 
     public static void render(Object viewport) {
-        lastHookNanos = System.nanoTime();
         if (failed || viewport == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         if (assets == null || assets.lanes().isEmpty()) return;
+        lastHookNanos = System.nanoTime();
 
         try {
             Matrix4f projection = (Matrix4f) field(viewport, "projection");
