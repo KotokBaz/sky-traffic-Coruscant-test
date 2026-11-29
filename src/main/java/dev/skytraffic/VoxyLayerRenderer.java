@@ -166,10 +166,11 @@ public final class VoxyLayerRenderer {
         oldSampler0 = glGetIntegeri(GL_SAMPLER_BINDING, 0);
 
         try {
-            // Voxy's own depth attachment is sampled explicitly. This also works
-            // when Iris does not copy Voxy depth into Minecraft's framebuffer.
-            glDisable(GL_DEPTH_TEST);
-            glDepthMask(false);
+            // Sample Voxy's own depth for world occlusion, while using the
+            // destination depth buffer to correctly sort ships against each other.
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(depthCompare);
+            glDepthMask(true);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
             glBindSampler(0, depthSampler);
