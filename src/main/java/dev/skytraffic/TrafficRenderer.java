@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -24,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Renders client-side traffic entities using cached model geometry. */
 public final class TrafficRenderer {
-    private static final double MAX_RENDER_DISTANCE = 640.0;
+    private static final double MAX_RENDER_DISTANCE = 384.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
@@ -98,9 +100,10 @@ public final class TrafficRenderer {
             poses.scale(scale, scale, scale);
             poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
 
+            int packedLight = LevelRenderer.getLightColor(level, BlockPos.containing(ship.x(), ship.y(), ship.z()));
             context.submitNodeCollector().submitCustomGeometry(
                     poses, geometry.renderType(),
-                    (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer));
+                    (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer, packedLight));
             poses.popPose();
         }
     }
@@ -123,7 +126,7 @@ public final class TrafficRenderer {
         });
     }
 
-    private static void emitModel(List<ResolvedCube> cubes, PoseStack.Pose pose, VertexConsumer buffer) {
+    private static void emitModel(List<ResolvedCube> cubes, PoseStack.Pose pose, VertexConsumer buffer, int packedLight) {
         for (ResolvedCube resolved : cubes) {
             TrafficAssets.ModelCube cube = resolved.cube();
             TextureAtlasSprite sprite = resolved.sprite();
@@ -184,7 +187,7 @@ public final class TrafficRenderer {
                 .setColor(0xFFD0D0D0)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(LightCoordsUtil.FULL_BRIGHT)
+                .setLight(packedLight)
                 .setNormal(pose, nx, ny, nz);
     }
 
