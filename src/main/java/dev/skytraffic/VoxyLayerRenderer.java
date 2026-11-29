@@ -31,10 +31,10 @@ import static org.lwjgl.opengl.GL33C.*;
 /** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
-    private static final double MAX_DISTANCE = 8192.0;
+    private static final double MAX_DISTANCE = 3500.0;
     private static final double VANILLA_HANDOFF_DISTANCE = 384.0;
     private static final float[] SHIP_COLOR = {1.0F, 1.0F, 1.0F, 1.0F};
-    private static final double FAR_LOD_DISTANCE = 1800.0;
+    private static final double FAR_LOD_DISTANCE = 600.0;
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
     private static int program;
@@ -273,7 +273,7 @@ public final class VoxyLayerRenderer {
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
                 boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
-                        && hasUsableFarLod(model);
+                        && TrafficRenderer.hasUsableFarLod(model);
                 GpuMesh mesh = mesh(model, useFarLod);
                 if (mesh.opaque().vertexCount() == 0 && mesh.translucent().vertexCount() == 0) continue;
 
