@@ -107,7 +107,7 @@ public final class VoxyLayerRenderer {
                     Matrix4f mvp = new Matrix4f(projection)
                             .mul(modelView)
                             .translate((float) dx, (float) dy, (float) dz)
-                            .rotateY((float) -Math.PI / 2.0)
+                            .rotateY((float) (-Math.PI / 2.0))
                             .scale((float) ship.scale())
                             .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
 
