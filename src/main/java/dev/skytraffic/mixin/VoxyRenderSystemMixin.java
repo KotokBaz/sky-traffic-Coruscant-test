@@ -18,6 +18,6 @@ public abstract class VoxyRenderSystemMixin {
                                                     int sourceDepthTexture,
                                                     int sourceColourTexture,
                                                     CallbackInfo ci) {
-        VoxyLayerRenderer.render(this, viewport);
+        VoxyLayerRenderer.render(this, viewport, sourceDepthTexture);
     }
 }
