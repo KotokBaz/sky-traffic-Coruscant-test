@@ -208,22 +208,21 @@ public final class VoxyLayerRenderer {
      * attachment owned by Voxy's active pipeline so both Voxy terrain and
      * vanilla terrain occlude traffic consistently.
      */
-    private static int readSceneDepthTexture(Object voxySystem, int fallbackTexture) {
+    private static int readSceneDepthTexture(Object voxySystem, int sourceDepthTexture) {
+        // renderOpaque supplies the depth texture for the opaque scene. Prefer it:
+        // fbTranslucent may still be cleared at this hook and would make ships
+        // appear through walls when sampled as the scene depth.
+        if (sourceDepthTexture != 0) return sourceDepthTexture;
+
         try {
             Object pipeline = field(voxySystem, "pipeline");
-            Object depthFramebuffer;
-            try {
-                depthFramebuffer = field(pipeline, "fbTranslucent");
-            } catch (NoSuchFieldException ignored) {
-                depthFramebuffer = field(pipeline, "fb");
-            }
+            Object depthFramebuffer = field(pipeline, "fb");
             Method getDepthTex = depthFramebuffer.getClass().getMethod("getDepthTex");
             Object texture = getDepthTex.invoke(depthFramebuffer);
-            int id = ((Number) field(texture, "id")).intValue();
-            return id != 0 ? id : fallbackTexture;
+            return ((Number) field(texture, "id")).intValue();
         } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not access Voxy pipeline depth texture; falling back to vanilla scene depth", error);
-            return fallbackTexture;
+            LOGGER.warn("Could not access Voxy opaque depth texture; distant ships will be skipped", error);
+            return 0;
         }
     }
 
@@ -327,11 +326,11 @@ public final class VoxyLayerRenderer {
             statNearest = commands.isEmpty() ? -1.0 : nearest;
             statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
-            // Voxy's scene depth is checked explicitly in the fragment shader.
-            // The destination depth may be stale when Iris owns composition.
-            // Draw opaque ships far-to-near and write their depth for glass.
+            // Keep the explicit Voxy scene-depth test in the fragment shader for
+            // terrain occlusion, and use the destination depth buffer for ship-to-ship
+            // occlusion. GL_ALWAYS here would let every later ship overwrite nearer ones.
             glDisable(GL_BLEND);
-            glDepthFunc(GL_ALWAYS);
+            glDepthFunc(depthCompare);
             glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
             for (DrawCommand command : commands) {
