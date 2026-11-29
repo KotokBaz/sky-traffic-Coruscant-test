@@ -1,5 +1,10 @@
 package dev.skytraffic;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.sprite.SpriteId;
+import net.minecraft.resources.Identifier;
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
@@ -7,6 +12,7 @@ import org.slf4j.Logger;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.FloatBuffer;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +30,8 @@ public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
     private static final double VANILLA_HANDOFF_DISTANCE = 384.0;
-    private static final float[] SHIP_COLOR = {0.82F, 0.82F, 0.82F, 1.0F};
+    private static final float[] SHIP_COLOR = {1.0F, 1.0F, 1.0F, 1.0F};
+    private static final double FAR_LOD_DISTANCE = 1800.0;
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
     private static int program;
@@ -34,6 +41,7 @@ public final class VoxyLayerRenderer {
     private static int viewportOriginLocation;
     private static int viewportSizeLocation;
     private static int depthCompareLocation;
+    private static int atlasSamplerLocation;
     private static int depthSampler;
     private static boolean failed;
     private static boolean hookLogged;
@@ -159,11 +167,16 @@ public final class VoxyLayerRenderer {
         int oldActiveTexture = glGetInteger(GL_ACTIVE_TEXTURE);
         int oldTexture0;
         int oldSampler0;
+        int oldTexture1;
+        int oldSampler1;
         int[] oldViewport = new int[4];
         glGetIntegerv(GL_VIEWPORT, oldViewport);
         glActiveTexture(GL_TEXTURE0);
         oldTexture0 = glGetInteger(GL_TEXTURE_BINDING_2D);
         oldSampler0 = glGetIntegeri(GL_SAMPLER_BINDING, 0);
+        glActiveTexture(GL_TEXTURE1);
+        oldTexture1 = glGetInteger(GL_TEXTURE_BINDING_2D);
+        oldSampler1 = glGetIntegeri(GL_SAMPLER_BINDING, 1);
 
         try {
             // Sample Voxy's own depth for world occlusion, while using the
@@ -182,8 +195,21 @@ public final class VoxyLayerRenderer {
             glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
             glUniform2f(viewportSizeLocation, oldViewport[2], oldViewport[3]);
             glUniform1i(depthCompareLocation, depthCompare);
+            glUniform1i(atlasSamplerLocation, 1);
+            int atlasTexture = blockAtlasTextureId();
+            if (atlasTexture == 0) throw new IllegalStateException("Could not resolve Minecraft block atlas texture");
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, atlasTexture);
+            glActiveTexture(GL_TEXTURE0);
 
-            for (TrafficSim.Ship ship : ships) {
+            List<TrafficSim.Ship> orderedShips = ships.stream()
+                    .sorted(Comparator.comparingDouble((TrafficSim.Ship ship) -> {
+                        double x = ship.x() - cameraX, y = ship.y() - cameraY, z = ship.z() - cameraZ;
+                        return x * x + y * y + z * z;
+                    }).reversed())
+                    .toList();
+
+            for (TrafficSim.Ship ship : orderedShips) {
                 if (ship.scale() <= 0.001) continue;
 
                 double dx = ship.x() - cameraX;
@@ -193,7 +219,8 @@ public final class VoxyLayerRenderer {
                 if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE) continue;
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                GpuMesh mesh = mesh(model);
+                boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE && !model.lodFar().isEmpty();
+                GpuMesh mesh = mesh(model, useFarLod);
                 if (mesh.vertexCount() == 0) continue;
 
                 Matrix4f mvp = new Matrix4f(projection)
@@ -212,6 +239,9 @@ public final class VoxyLayerRenderer {
             }
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, oldTexture1);
+            glBindSampler(1, oldSampler1);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, oldTexture0);
             glBindSampler(0, oldSampler0);
@@ -233,11 +263,14 @@ public final class VoxyLayerRenderer {
                 #version 330 core
                 layout(location = 0) in vec3 aPosition;
                 layout(location = 1) in vec3 aNormal;
+                layout(location = 2) in vec2 aUv;
                 uniform mat4 uMvp;
                 out vec3 vNormal;
+                out vec2 vUv;
                 void main() {
                     // The model is rotated by -90 degrees around Y in the MVP.
                     vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
+                    vUv = aUv;
                     gl_Position = uMvp * vec4(aPosition, 1.0);
                 }
                 """;
@@ -245,10 +278,12 @@ public final class VoxyLayerRenderer {
                 #version 330 core
                 uniform vec4 uColor;
                 uniform sampler2D uSceneDepth;
+                uniform sampler2D uBlockAtlas;
                 uniform vec2 uViewportOrigin;
                 uniform vec2 uViewportSize;
                 uniform int uDepthCompare;
                 in vec3 vNormal;
+                in vec2 vUv;
                 out vec4 fragColor;
                 void main() {
                     vec2 uv = (gl_FragCoord.xy - uViewportOrigin) / uViewportSize;
@@ -257,11 +292,13 @@ public final class VoxyLayerRenderer {
                     if (uDepthCompare == 515 && gl_FragCoord.z > sceneDepth + 0.000002) discard;
                     if (uDepthCompare == 518 && gl_FragCoord.z < sceneDepth - 0.000002) discard;
 
+                    vec4 texel = texture(uBlockAtlas, vUv) * uColor;
+                    if (texel.a < 0.08) discard;
                     vec3 normal = normalize(vNormal);
                     vec3 lightDir = normalize(vec3(-0.4, 0.8, 0.3));
                     float diffuse = max(dot(normal, lightDir), 0.0);
                     float lighting = 0.48 + 0.52 * diffuse;
-                    fragColor = vec4(uColor.rgb * lighting, uColor.a);
+                    fragColor = vec4(texel.rgb * lighting, texel.a);
                 }
                 """;
         int vertex = compileShader(GL_VERTEX_SHADER, vertexSource);
@@ -286,6 +323,7 @@ public final class VoxyLayerRenderer {
         viewportOriginLocation = glGetUniformLocation(program, "uViewportOrigin");
         viewportSizeLocation = glGetUniformLocation(program, "uViewportSize");
         depthCompareLocation = glGetUniformLocation(program, "uDepthCompare");
+        atlasSamplerLocation = glGetUniformLocation(program, "uBlockAtlas");
         depthSampler = glGenSamplers();
         glSamplerParameteri(depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glSamplerParameteri(depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -304,22 +342,32 @@ public final class VoxyLayerRenderer {
         return shader;
     }
 
-    private static GpuMesh mesh(TrafficAssets.ShipModel model) {
-        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.cubes()));
+    private static GpuMesh mesh(TrafficAssets.ShipModel model, boolean farLod) {
+        String key = model.id() + (farLod ? ":far" : ":full");
+        return MESHES.computeIfAbsent(key, ignored -> upload(farLod ? model.lodFar() : model.cubes()));
     }
 
     private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
         FloatBuilder vertices = new FloatBuilder();
+        Minecraft minecraft = Minecraft.getInstance();
         for (TrafficAssets.ModelCube cube : cubes) {
+            Identifier textureId;
+            try {
+                textureId = Identifier.parse(cube.texture());
+            } catch (RuntimeException invalidTexture) {
+                textureId = Identifier.parse("minecraft:block/white_concrete");
+            }
+            TextureAtlasSprite sprite = minecraft.getAtlasManager()
+                    .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(vertices, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(vertices, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(vertices, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(vertices, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(vertices, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(vertices, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
+            if (faces.contains("west")) face(vertices, sprite, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
+            if (faces.contains("east")) face(vertices, sprite, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
+            if (faces.contains("down")) face(vertices, sprite, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
+            if (faces.contains("up")) face(vertices, sprite, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
+            if (faces.contains("north")) face(vertices, sprite, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
+            if (faces.contains("south")) face(vertices, sprite, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
 
         float[] data = vertices.toArray();
@@ -328,24 +376,64 @@ public final class VoxyLayerRenderer {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glBufferData(GL_ARRAY_BUFFER, data, GL_STATIC_DRAW);
-        int stride = 6 * Float.BYTES;
+        int stride = 8 * Float.BYTES;
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, false, stride, 0L);
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 3, GL_FLOAT, false, stride, 3L * Float.BYTES);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, false, stride, 6L * Float.BYTES);
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        return new GpuMesh(vao, vbo, data.length / 6);
+        return new GpuMesh(vao, vbo, data.length / 8);
     }
 
-    private static void face(FloatBuilder out,
+    private static void face(FloatBuilder out, TextureAtlasSprite sprite,
                              float nx, float ny, float nz,
                              float ax, float ay, float az,
                              float bx, float by, float bz,
                              float cx, float cy, float cz,
                              float dx, float dy, float dz) {
-        out.add(ax,ay,az,nx,ny,nz); out.add(bx,by,bz,nx,ny,nz); out.add(cx,cy,cz,nx,ny,nz);
-        out.add(ax,ay,az,nx,ny,nz); out.add(cx,cy,cz,nx,ny,nz); out.add(dx,dy,dz,nx,ny,nz);
+        float u0 = sprite.getU0(), u1 = sprite.getU1();
+        float v0 = sprite.getV0(), v1 = sprite.getV1();
+        out.add(ax,ay,az,nx,ny,nz,u0,v1); out.add(bx,by,bz,nx,ny,nz,u1,v1); out.add(cx,cy,cz,nx,ny,nz,u1,v0);
+        out.add(ax,ay,az,nx,ny,nz,u0,v1); out.add(cx,cy,cz,nx,ny,nz,u1,v0); out.add(dx,dy,dz,nx,ny,nz,u0,v0);
+    }
+
+    private static int blockAtlasTextureId() {
+        try {
+            Object textureManager = Minecraft.class.getMethod("getTextureManager").invoke(Minecraft.getInstance());
+            Object texture = null;
+            for (Method method : textureManager.getClass().getMethods()) {
+                if (method.getName().equals("getTexture") && method.getParameterCount() == 1
+                        && method.getParameterTypes()[0].isAssignableFrom(Identifier.class)) {
+                    texture = method.invoke(textureManager, TextureAtlas.LOCATION_BLOCKS);
+                    break;
+                }
+            }
+            if (texture == null) return 0;
+            for (String methodName : List.of("getId", "getTextureId", "getGlId")) {
+                try {
+                    Object value = texture.getClass().getMethod(methodName).invoke(texture);
+                    if (value instanceof Number number) return number.intValue();
+                } catch (ReflectiveOperationException ignored) { }
+            }
+            Class<?> type = texture.getClass();
+            while (type != null) {
+                for (String fieldName : List.of("id", "glId", "textureId")) {
+                    try {
+                        var field = type.getDeclaredField(fieldName);
+                        field.setAccessible(true);
+                        Object value = field.get(texture);
+                        if (value instanceof Number number) return number.intValue();
+                    } catch (ReflectiveOperationException ignored) { }
+                }
+                type = type.getSuperclass();
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            LOGGER.warn("Could not resolve block atlas GL texture", error);
+        }
+        return 0;
     }
 
     private record GpuMesh(int vao, int vbo, int vertexCount) { }
@@ -354,14 +442,16 @@ public final class VoxyLayerRenderer {
         private float[] values = new float[8192];
         private int size;
 
-        void add(float x, float y, float z, float nx, float ny, float nz) {
-            ensure(6);
+        void add(float x, float y, float z, float nx, float ny, float nz, float u, float v) {
+            ensure(8);
             values[size++] = x;
             values[size++] = y;
             values[size++] = z;
             values[size++] = nx;
             values[size++] = ny;
             values[size++] = nz;
+            values[size++] = u;
+            values[size++] = v;
         }
 
         private void ensure(int count) {
