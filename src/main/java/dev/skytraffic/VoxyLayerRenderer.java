@@ -452,20 +452,23 @@ public final class VoxyLayerRenderer {
             } catch (RuntimeException invalidTexture) {
                 textureId = Identifier.parse("minecraft:block/white_concrete");
             }
-            TextureAtlasSprite sprite = minecraft.getAtlasManager()
-                    .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
             FloatBuilder target = isTranslucentTexture(cube.texture()) ? translucent : opaque;
             float x0 = cube.x0() * scaleX, y0 = cube.y0() * scaleY, z0 = cube.z0() * scaleZ;
             float x1 = cube.x1() * scaleX, y1 = cube.y1() * scaleY, z1 = cube.z1() * scaleZ;
             Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(target, sprite, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(target, sprite, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(target, sprite, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(target, sprite, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(target, sprite, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(target, sprite, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
+            if (faces.contains("west")) face(target, spriteForFace(minecraft, cube.texture(), "west"), -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
+            if (faces.contains("east")) face(target, spriteForFace(minecraft, cube.texture(), "east"), 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
+            if (faces.contains("down")) face(target, spriteForFace(minecraft, cube.texture(), "down"), 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
+            if (faces.contains("up")) face(target, spriteForFace(minecraft, cube.texture(), "up"), 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
+            if (faces.contains("north")) face(target, spriteForFace(minecraft, cube.texture(), "north"), 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
+            if (faces.contains("south")) face(target, spriteForFace(minecraft, cube.texture(), "south"), 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
         return new GpuMesh(uploadPart(opaque), uploadPart(translucent));
+    }
+
+    private static TextureAtlasSprite spriteForFace(Minecraft minecraft, String texture, String face) {
+        Identifier textureId = TrafficRenderer.faceTextureId(texture, face);
+        return minecraft.getAtlasManager().get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
     }
 
     private static boolean isTranslucentTexture(String texture) {
