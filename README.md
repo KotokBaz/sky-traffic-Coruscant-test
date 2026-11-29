@@ -32,7 +32,7 @@ GitHub Actions автоматически выполняет:
 - Fabric Loader: 0.20.1
 - Fabric Loom: 1.19-SNAPSHOT
 - Fabric API: 0.167.0+26.3
-- Gradle: 9.7.1 (CI)
+- Gradle: 9.8.0 (CI)
 
 ## Маршрут
 
