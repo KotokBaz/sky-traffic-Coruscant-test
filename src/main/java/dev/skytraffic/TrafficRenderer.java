@@ -21,6 +21,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -142,17 +143,16 @@ public final class TrafficRenderer {
         return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
             List<ResolvedCube> resolved = model.cubes().stream().map(cube -> {
-                Identifier textureId;
-                try {
-                    textureId = Identifier.parse(cube.texture());
-                } catch (RuntimeException invalidTexture) {
-                    textureId = Identifier.parse("minecraft:block/white_concrete");
+                Map<String, TextureAtlasSprite> faceSprites = new HashMap<>();
+                for (String face : cube.faces()) {
+                    Identifier textureId = faceTextureId(cube.texture(), face);
+                    TextureAtlasSprite sprite = minecraft.getAtlasManager()
+                            .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
+                    faceSprites.put(face, sprite);
                 }
-                TextureAtlasSprite sprite = minecraft.getAtlasManager()
-                        .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
-                return new ResolvedCube(cube, sprite);
+                return new ResolvedCube(cube, Map.copyOf(faceSprites));
             }).toList();
-            Identifier atlasTexture = resolved.getFirst().sprite().atlasLocation();
+            Identifier atlasTexture = resolved.getFirst().faceSprites().values().iterator().next().atlasLocation();
             List<ResolvedCube> opaque = resolved.stream()
                     .filter(cube -> !isTranslucentTexture(cube.cube().texture())).toList();
             List<ResolvedCube> translucent = resolved.stream()
@@ -160,6 +160,32 @@ public final class TrafficRenderer {
             return new ResolvedGeometry(opaque, translucent,
                     RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
         });
+    }
+
+    /**
+     * Some vanilla block models use different sprites on their top, bottom and
+     * sides. Model exports store the block texture stem, so resolve the actual
+     * atlas sprite per face instead of asking the atlas for a nonexistent
+     * combined sprite (for example block/verdant_froglight).
+     */
+    static Identifier faceTextureId(String texture, String face) {
+        String namespace = "minecraft";
+        String path = texture;
+        int separator = texture.indexOf(':');
+        if (separator >= 0) {
+            namespace = texture.substring(0, separator);
+            path = texture.substring(separator + 1);
+        }
+
+        String suffix = null;
+        if (path.equals("minecraft:block/verdant_froglight") || path.equals("block/verdant_froglight")) {
+            suffix = face.equals("up") ? "top" : face.equals("down") ? "bottom" : "side";
+        } else if (path.equals("minecraft:block/jukebox") || path.equals("block/jukebox")) {
+            suffix = face.equals("up") ? "top" : face.equals("down") ? "bottom" : "side";
+        }
+
+        if (suffix == null) return Identifier.parse(namespace + ":" + path);
+        return Identifier.parse(namespace + ":" + path + "_" + suffix);
     }
 
     private static boolean isTranslucentTexture(String texture) {
@@ -171,39 +197,38 @@ public final class TrafficRenderer {
                                   int packedLight, int alpha) {
         for (ResolvedCube resolved : cubes) {
             TrafficAssets.ModelCube cube = resolved.cube();
-            TextureAtlasSprite sprite = resolved.sprite();
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             float u0 = sprite.getU0(), u1 = sprite.getU1();
             float v0 = sprite.getV0(), v1 = sprite.getV1();
 
             if (cube.faces().contains("west")) {
-                quad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
+                quad(buffer, pose, resolved.faceSprites().get("west"), packedLight, alpha, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
             if (cube.faces().contains("east")) {
-                quad(buffer, pose, sprite, packedLight, alpha, 1, 0, 0,
+                quad(buffer, pose, resolved.faceSprites().get("east"), packedLight, alpha, 1, 0, 0,
                         x1,y0,z1, u0,v1, x1,y0,z0, u1,v1,
                         x1,y1,z0, u1,v0, x1,y1,z1, u0,v0);
             }
             if (cube.faces().contains("down")) {
-                quad(buffer, pose, sprite, packedLight, alpha, 0, -1, 0,
+                quad(buffer, pose, resolved.faceSprites().get("down"), packedLight, alpha, 0, -1, 0,
                         x0,y0,z1, u0,v1, x0,y0,z0, u0,v0,
                         x1,y0,z0, u1,v0, x1,y0,z1, u1,v1);
             }
             if (cube.faces().contains("up")) {
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 1, 0,
+                quad(buffer, pose, resolved.faceSprites().get("up"), packedLight, alpha, 0, 1, 0,
                         x0,y1,z0, u0,v1, x0,y1,z1, u0,v0,
                         x1,y1,z1, u1,v0, x1,y1,z0, u1,v1);
             }
             if (cube.faces().contains("north")) {
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, -1,
+                quad(buffer, pose, resolved.faceSprites().get("north"), packedLight, alpha, 0, 0, -1,
                         x1,y0,z0, u0,v1, x0,y0,z0, u1,v1,
                         x0,y1,z0, u1,v0, x1,y1,z0, u0,v0);
             }
             if (cube.faces().contains("south")) {
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, 1,
+                quad(buffer, pose, resolved.faceSprites().get("south"), packedLight, alpha, 0, 0, 1,
                         x0,y0,z1, u0,v1, x1,y0,z1, u1,v1,
                         x1,y1,z1, u1,v0, x0,y1,z1, u0,v0);
             }
@@ -233,7 +258,7 @@ public final class TrafficRenderer {
                 .setNormal(pose, nx, ny, nz);
     }
 
-    private record ResolvedCube(TrafficAssets.ModelCube cube, TextureAtlasSprite sprite) { }
+    private record ResolvedCube(TrafficAssets.ModelCube cube, Map<String, TextureAtlasSprite> faceSprites) { }
     private record ResolvedGeometry(List<ResolvedCube> opaqueCubes, List<ResolvedCube> translucentCubes,
                                     RenderType opaqueRenderType, RenderType translucentRenderType) { }
 }
