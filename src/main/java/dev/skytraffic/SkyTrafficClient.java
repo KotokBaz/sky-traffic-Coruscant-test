@@ -11,7 +11,8 @@ public final class SkyTrafficClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         TrafficAssets assets = TrafficAssets.load();
-        LOGGER.info("Sky Traffic initialized: {} ship models, {} traffic lanes",
+        TrafficRenderer.register(assets);
+        LOGGER.info("Sky Traffic initialized: {} ship models, {} traffic lanes; renderer registered",
                 assets.modelCount(), assets.laneCount());
     }
 }
