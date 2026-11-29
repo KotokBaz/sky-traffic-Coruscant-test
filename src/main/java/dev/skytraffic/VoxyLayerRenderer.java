@@ -209,23 +209,21 @@ public final class VoxyLayerRenderer {
      * vanilla terrain occlude traffic consistently.
      */
     private static int readSceneDepthTexture(Object voxySystem, int sourceDepthTexture) {
-        // Voxy LOD terrain lives in its own opaque framebuffer. The texture passed
-        // to renderOpaque can be the source world's depth and omit Voxy geometry,
-        // which makes ships appear on top of distant terrain.
+        // Keep the depth source used by the last visually working Voxy pass.
+        // Voxy's internal framebuffer can use a different viewport/texture scale;
+        // sampling it with Minecraft viewport coordinates can reject every ship.
+        if (sourceDepthTexture != 0) return sourceDepthTexture;
+
         try {
             Object pipeline = field(voxySystem, "pipeline");
             Object depthFramebuffer = field(pipeline, "fb");
             Method getDepthTex = depthFramebuffer.getClass().getMethod("getDepthTex");
             Object texture = getDepthTex.invoke(depthFramebuffer);
-            int voxyDepth = ((Number) field(texture, "id")).intValue();
-            if (voxyDepth != 0) return voxyDepth;
+            return ((Number) field(texture, "id")).intValue();
         } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not access Voxy opaque depth texture; trying renderOpaque source depth", error);
+            LOGGER.warn("Could not access Voxy opaque depth texture; distant ships will be skipped", error);
+            return 0;
         }
-
-        if (sourceDepthTexture != 0) return sourceDepthTexture;
-        LOGGER.warn("No usable scene depth texture; distant ships will be skipped to avoid rendering through terrain");
-        return 0;
     }
 
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
@@ -273,10 +271,9 @@ public final class VoxyLayerRenderer {
             // A shader pack or Voxy pass may leave a restricted scissor region.
             // Traffic uses the full viewport and performs its own scene-depth test.
             glDisable(GL_SCISSOR_TEST);
-            // Sample Voxy's own depth for world occlusion, while using the
-            // destination depth buffer to correctly sort ships against each other.
+            // Preserve the depth convention used by the known-visible Voxy path.
             glEnable(GL_DEPTH_TEST);
-            glDepthFunc(destinationDepthCompare);
+            glDepthFunc(depthCompare);
             glDepthMask(true);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
@@ -333,11 +330,9 @@ public final class VoxyLayerRenderer {
             statNearest = commands.isEmpty() ? -1.0 : nearest;
             statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
-            // Keep the explicit Voxy scene-depth test in the fragment shader for
-            // terrain occlusion, and use the destination depth buffer for ship-to-ship
-            // occlusion. GL_ALWAYS here would let every later ship overwrite nearer ones.
+            // Keep depth writes enabled so nearer ships occlude farther ships.
             glDisable(GL_BLEND);
-            glDepthFunc(destinationDepthCompare);
+            glDepthFunc(depthCompare);
             glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
             for (DrawCommand command : commands) {
