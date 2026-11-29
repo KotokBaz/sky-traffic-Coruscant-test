@@ -5,6 +5,7 @@ import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.FloatBuffer;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +29,8 @@ public final class VoxyLayerRenderer {
     private static int mvpLocation;
     private static int colorLocation;
     private static boolean failed;
+    private static boolean hookLogged;
+    private static boolean depthFallbackLogged;
     private static volatile long lastSuccessfulRenderNanos;
 
     private VoxyLayerRenderer() { }
@@ -37,19 +40,33 @@ public final class VoxyLayerRenderer {
         return !failed && System.nanoTime() - lastSuccessfulRenderNanos < 1_000_000_000L;
     }
 
-    public static void render(Object viewport) {
-        if (failed || viewport == null) return;
+    /**
+     * Called at the tail of VoxyRenderSystem.renderOpaque, after Voxy has
+     * composited its colour and transformed its depth into the destination.
+     */
+    public static void render(Object voxySystem, Object viewport) {
+        if (failed || viewport == null || voxySystem == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
         if (assets == null || ships.isEmpty()) return;
 
         try {
+            if (!hookLogged) {
+                hookLogged = true;
+                LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; drawing {} traffic ships", ships.size());
+            }
+
             Matrix4f projection = (Matrix4f) field(viewport, "projection");
             Matrix4f modelView = (Matrix4f) field(viewport, "modelView");
             double cameraX = ((Number) field(viewport, "cameraX")).doubleValue();
             double cameraY = ((Number) field(viewport, "cameraY")).doubleValue();
             double cameraZ = ((Number) field(viewport, "cameraZ")).doubleValue();
-            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ);
+
+            // Voxy supports both normal Z and reverse-Z depth buffers.
+            // Using GL_LEQUAL unconditionally makes every ship fail depth
+            // testing when reverse-Z is enabled.
+            int depthCompare = readDepthCompare(voxySystem);
+            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ, depthCompare);
             lastSuccessfulRenderNanos = System.nanoTime();
         } catch (Throwable error) {
             failed = true;
@@ -62,23 +79,48 @@ public final class VoxyLayerRenderer {
         return field.get(owner);
     }
 
+    private static int readDepthCompare(Object voxySystem) {
+        try {
+            Field propertiesField = voxySystem.getClass().getDeclaredField("properties");
+            propertiesField.setAccessible(true);
+            Object properties = propertiesField.get(voxySystem);
+            Method compareMethod = properties.getClass().getMethod("closerEqualDepthCompare");
+            return ((Number) compareMethod.invoke(properties)).intValue();
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            if (!depthFallbackLogged) {
+                depthFallbackLogged = true;
+                LOGGER.warn("Could not read Voxy depth mode; drawing ships without depth testing as a visibility fallback", error);
+            }
+            // Visibility is preferable to silently hiding every ship. This
+            // fallback can draw ships through buildings and is only used if
+            // Voxy changes its RenderProperties API.
+            return 0;
+        }
+    }
+
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
                              Matrix4f projection, Matrix4f modelView,
-                             double cameraX, double cameraY, double cameraZ) {
+                             double cameraX, double cameraY, double cameraZ,
+                             int depthCompare) {
         ensureProgram();
 
         int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
         int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
         int oldArrayBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
         int oldDepthFunc = glGetInteger(GL_DEPTH_FUNC);
+        int oldFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         boolean oldDepthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
         boolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
         boolean blendWasEnabled = glIsEnabled(GL_BLEND);
 
         try {
-            glEnable(GL_DEPTH_TEST);
-            glDepthFunc(GL_LEQUAL);
+            if (depthCompare != 0) {
+                glEnable(GL_DEPTH_TEST);
+                glDepthFunc(depthCompare);
+            } else {
+                glDisable(GL_DEPTH_TEST);
+            }
             glDepthMask(true);
             glDisable(GL_CULL_FACE);
             glDisable(GL_BLEND);
@@ -115,6 +157,7 @@ public final class VoxyLayerRenderer {
                 glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount());
             }
         } finally {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
             glDepthFunc(oldDepthFunc);
             glDepthMask(oldDepthMask);
             if (depthWasEnabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);

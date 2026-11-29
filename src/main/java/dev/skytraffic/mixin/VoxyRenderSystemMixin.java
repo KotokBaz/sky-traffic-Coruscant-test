@@ -8,9 +8,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Soft integration: this target exists only when Voxy is installed.
- * Voxy has already composited its LOD depth into the active terrain target
- * when renderOpaque returns, so the traffic layer can use normal depth testing.
+ * Optional Voxy integration. The hook runs after Voxy has composited colour
+ * and transformed its depth into the destination framebuffer.
  */
 @Mixin(targets = "me.cortex.voxy.client.core.VoxyRenderSystem", remap = false)
 public abstract class VoxyRenderSystemMixin {
@@ -19,6 +18,6 @@ public abstract class VoxyRenderSystemMixin {
                                                     int sourceDepthTexture,
                                                     int sourceColourTexture,
                                                     CallbackInfo ci) {
-        VoxyLayerRenderer.render(viewport);
+        VoxyLayerRenderer.render(this, viewport);
     }
 }
