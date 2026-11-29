@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Set;
 
 import static org.lwjgl.opengl.GL11C.*;
 import static org.lwjgl.opengl.GL13C.*;
+import static org.lwjgl.opengl.GL14C.*;
 import static org.lwjgl.opengl.GL15C.*;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL30C.*;
@@ -194,6 +196,10 @@ public final class VoxyLayerRenderer {
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
         boolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
         boolean blendWasEnabled = glIsEnabled(GL_BLEND);
+        int oldBlendSrcRgb = glGetInteger(GL_BLEND_SRC_RGB);
+        int oldBlendDstRgb = glGetInteger(GL_BLEND_DST_RGB);
+        int oldBlendSrcAlpha = glGetInteger(GL_BLEND_SRC_ALPHA);
+        int oldBlendDstAlpha = glGetInteger(GL_BLEND_DST_ALPHA);
         int oldActiveTexture = glGetInteger(GL_ACTIVE_TEXTURE);
         int oldTexture0;
         int oldSampler0;
@@ -241,6 +247,7 @@ public final class VoxyLayerRenderer {
                     }).reversed())
                     .toList();
 
+            List<DrawCommand> commands = new ArrayList<>();
             for (TrafficSim.Ship ship : orderedShips) {
                 if (ship.scale() <= 0.001) continue;
 
@@ -254,7 +261,7 @@ public final class VoxyLayerRenderer {
                 boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
                         && hasUsableFarLod(model);
                 GpuMesh mesh = mesh(model, useFarLod);
-                if (mesh.vertexCount() == 0) continue;
+                if (mesh.opaque().vertexCount() == 0 && mesh.translucent().vertexCount() == 0) continue;
 
                 Matrix4f mvp = new Matrix4f(projection)
                         .mul(modelView)
@@ -262,13 +269,25 @@ public final class VoxyLayerRenderer {
                         .rotateY((float) (-Math.PI / 2.0))
                         .scale((float) ship.scale())
                         .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
+                commands.add(new DrawCommand(mesh, mvp));
+            }
 
-                try (MemoryStack stack = MemoryStack.stackPush()) {
-                    FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
-                    glUniformMatrix4fv(mvpLocation, false, matrix);
-                }
-                glBindVertexArray(mesh.vao());
-                glDrawArrays(GL_TRIANGLES, 0, mesh.vertexCount());
+            // Opaque hull first, with normal depth writes.
+            glDisable(GL_BLEND);
+            glDepthMask(true);
+            glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
+            for (DrawCommand command : commands) {
+                drawPart(command.mvp(), command.mesh().opaque());
+            }
+
+            // Stained-glass engine panels are blended back-to-front and do not
+            // write depth, so the light behind them remains visible.
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(false);
+            glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 0.44F);
+            for (DrawCommand command : commands) {
+                drawPart(command.mvp(), command.mesh().translucent());
             }
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
@@ -280,6 +299,7 @@ public final class VoxyLayerRenderer {
             glBindSampler(0, oldSampler0);
             glActiveTexture(oldActiveTexture);
             glDepthFunc(oldDepthFunc);
+            glBlendFuncSeparate(oldBlendSrcRgb, oldBlendDstRgb, oldBlendSrcAlpha, oldBlendDstAlpha);
             glDepthMask(oldDepthMask);
             if (depthWasEnabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
             if (cullWasEnabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
@@ -413,7 +433,8 @@ public final class VoxyLayerRenderer {
     }
 
     private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes, TrafficAssets.ShipModel model, boolean farLod) {
-        FloatBuilder vertices = new FloatBuilder();
+        FloatBuilder opaque = new FloatBuilder();
+        FloatBuilder translucent = new FloatBuilder();
         Minecraft minecraft = Minecraft.getInstance();
         float maxX = 1, maxY = 1, maxZ = 1;
         if (farLod) {
@@ -433,18 +454,28 @@ public final class VoxyLayerRenderer {
             }
             TextureAtlasSprite sprite = minecraft.getAtlasManager()
                     .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
+            FloatBuilder target = isTranslucentTexture(cube.texture()) ? translucent : opaque;
             float x0 = cube.x0() * scaleX, y0 = cube.y0() * scaleY, z0 = cube.z0() * scaleZ;
             float x1 = cube.x1() * scaleX, y1 = cube.y1() * scaleY, z1 = cube.z1() * scaleZ;
             Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(vertices, sprite, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(vertices, sprite, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(vertices, sprite, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(vertices, sprite, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(vertices, sprite, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(vertices, sprite, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
+            if (faces.contains("west")) face(target, sprite, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
+            if (faces.contains("east")) face(target, sprite, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
+            if (faces.contains("down")) face(target, sprite, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
+            if (faces.contains("up")) face(target, sprite, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
+            if (faces.contains("north")) face(target, sprite, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
+            if (faces.contains("south")) face(target, sprite, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
+        return new GpuMesh(uploadPart(opaque), uploadPart(translucent));
+    }
 
+    private static boolean isTranslucentTexture(String texture) {
+        String path = texture.substring(texture.indexOf(':') + 1);
+        return path.endsWith("_stained_glass") || path.equals("glass");
+    }
+
+    private static MeshPart uploadPart(FloatBuilder vertices) {
         float[] data = vertices.toArray();
+        if (data.length == 0) return new MeshPart(0, 0, 0);
         int vao = glGenVertexArrays();
         int vbo = glGenBuffers();
         glBindVertexArray(vao);
@@ -459,7 +490,17 @@ public final class VoxyLayerRenderer {
         glVertexAttribPointer(2, 2, GL_FLOAT, false, stride, 6L * Float.BYTES);
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        return new GpuMesh(vao, vbo, data.length / 8);
+        return new MeshPart(vao, vbo, data.length / 8);
+    }
+
+    private static void drawPart(Matrix4f mvp, MeshPart part) {
+        if (part.vertexCount() == 0) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
+            glUniformMatrix4fv(mvpLocation, false, matrix);
+        }
+        glBindVertexArray(part.vao());
+        glDrawArrays(GL_TRIANGLES, 0, part.vertexCount());
     }
 
     private static void face(FloatBuilder out, TextureAtlasSprite sprite,
@@ -510,7 +551,9 @@ public final class VoxyLayerRenderer {
         return 0;
     }
 
-    private record GpuMesh(int vao, int vbo, int vertexCount) { }
+    private record MeshPart(int vao, int vbo, int vertexCount) { }
+    private record GpuMesh(MeshPart opaque, MeshPart translucent) { }
+    private record DrawCommand(GpuMesh mesh, Matrix4f mvp) { }
 
     private static final class FloatBuilder {
         private float[] values = new float[8192];
