@@ -156,11 +156,12 @@ public final class TrafficRenderer {
                 scaleY = (float) model.sizeY() / maxY;
                 scaleZ = (float) model.sizeZ() / maxZ;
             }
+            final float sx = scaleX, sy = scaleY, sz = scaleZ;
             List<ResolvedCube> resolved = source.stream().map(cube -> {
                 TrafficAssets.ModelCube geometryCube = farLod
                         ? new TrafficAssets.ModelCube(
-                                cube.x0() * scaleX, cube.y0() * scaleY, cube.z0() * scaleZ,
-                                cube.x1() * scaleX, cube.y1() * scaleY, cube.z1() * scaleZ,
+                                cube.x0() * sx, cube.y0() * sy, cube.z0() * sz,
+                                cube.x1() * sx, cube.y1() * sy, cube.z1() * sz,
                                 cube.texture(), cube.faces())
                         : cube;
                 Map<String, TextureAtlasSprite> faceSprites = new HashMap<>();
