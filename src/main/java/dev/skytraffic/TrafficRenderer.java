@@ -8,8 +8,9 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -99,7 +100,10 @@ public final class TrafficRenderer {
             poses.scale(scale, scale, scale);
             poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
 
-            int packedLight = LevelRenderer.getLightColor(level, BlockPos.containing(ship.x(), ship.y(), ship.z()));
+            BlockPos lightPos = BlockPos.containing(ship.x(), ship.y(), ship.z());
+            int packedLight = LightCoordsUtil.pack(
+                    level.getBrightness(LightLayer.BLOCK, lightPos),
+                    level.getBrightness(LightLayer.SKY, lightPos));
             context.submitNodeCollector().submitCustomGeometry(
                     poses, geometry.renderType(),
                     (pose, buffer) -> emitModel(geometry.cubes(), pose, buffer, packedLight));
