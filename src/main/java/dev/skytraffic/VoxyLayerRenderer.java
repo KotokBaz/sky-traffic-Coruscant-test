@@ -223,9 +223,9 @@ public final class VoxyLayerRenderer {
             int voxyDepth = ((Number) field(texture, "id")).intValue();
             if (voxyDepth != 0) return voxyDepth;
         } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not access Voxy opaque depth texture; falling back to vanilla source depth", error);
+            LOGGER.warn("Could not access Voxy opaque depth texture; distant ships will be skipped to avoid drawing over Voxy terrain", error);
         }
-        return sourceDepthTexture;
+        return 0;
     }
 
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
@@ -756,7 +756,7 @@ public final class VoxyLayerRenderer {
                 uniform int uDepthClipMode;
                 out vec3 vNormal;
                 out vec2 vUv;
-                out float vDestinationDepth;
+                noperspective out float vDestinationDepth;
                 void main() {
                     // The model is rotated by -90 degrees around Y in the MVP.
                     vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
@@ -793,7 +793,7 @@ public final class VoxyLayerRenderer {
                 uniform int uDepthCompare;
                 in vec3 vNormal;
                 in vec2 vUv;
-                in float vDestinationDepth;
+                noperspective in float vDestinationDepth;
                 out vec4 fragColor;
                 void main() {
                     vec2 uv = (gl_FragCoord.xy - uViewportOrigin) / uViewportSize;
