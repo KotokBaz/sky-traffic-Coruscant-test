@@ -45,6 +45,7 @@ public final class TrafficRenderer {
         double cameraZ = camera.z;
         double time = context.levelState().gameTime + context.levelState().worldPartialTicks;
         lastRenderTime = time;
+        if (VoxyLayerRenderer.isActive()) return;
 
         PoseStack poses = context.poseStack();
         for (Lane lane : current.lanes()) {
