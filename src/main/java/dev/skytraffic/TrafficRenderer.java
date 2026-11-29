@@ -48,6 +48,9 @@ public final class TrafficRenderer {
             }
             ensureEntityManager(level, level.getGameTime());
             entityManager.tick(level.getGameTime());
+            // Keep the Voxy path supplied even if vanilla's submit-collection
+            // stage is skipped while the camera is outside loaded vanilla chunks.
+            frameShips = entityManager.snapshot(0.0);
         });
         LevelRenderEvents.COLLECT_SUBMITS.register(TrafficRenderer::render);
     }
