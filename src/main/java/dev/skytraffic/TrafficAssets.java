@@ -46,7 +46,8 @@ public final class TrafficAssets {
                 double sizeX = size.get(0).getAsDouble();
                 double sizeY = size.get(1).getAsDouble();
                 double sizeZ = size.get(2).getAsDouble();
-                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, cubes));
+                String lengthAxis = model.get("lengthAxis").getAsString();
+                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes));
             }
 
             double[] weights = new double[models.size()];
@@ -119,7 +120,7 @@ public final class TrafficAssets {
                             String texture, Set<String> faces) { }
 
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
-                            double sizeZ, List<ModelCube> cubes) {
+                            double sizeZ, String lengthAxis, List<ModelCube> cubes) {
         public ShipModel {
             cubes = List.copyOf(cubes);
         }
