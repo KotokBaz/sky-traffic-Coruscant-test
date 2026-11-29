@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -46,7 +47,10 @@ public final class VoxyLayerRenderer {
     private static int farClipModeLocation;
     private static int atlasSamplerLocation;
     private static int depthSampler;
-    private static boolean failed;
+    private static volatile long retryAfterNanos;
+    private static int consecutiveFailures;
+    private static int shadowProgram;
+    private static int shadowMvpLocation;
     private static boolean hookLogged;
     private static boolean depthWarningLogged;
     private static volatile long lastSuccessfulRenderNanos;
@@ -54,18 +58,22 @@ public final class VoxyLayerRenderer {
     private VoxyLayerRenderer() { }
 
     public static boolean isActive() {
-        return !failed && System.nanoTime() - lastSuccessfulRenderNanos < 1_000_000_000L;
+        return System.nanoTime() - lastSuccessfulRenderNanos < 1_000_000_000L;
     }
 
     /** Called after Voxy has composited its colour and depth into the destination framebuffer. */
     public static void render(Object voxySystem, Object viewport, int sourceDepthTexture) {
-        if (failed || viewport == null || voxySystem == null) return;
+        if (viewport == null || voxySystem == null || System.nanoTime() < retryAfterNanos) return;
         TrafficAssets assets = TrafficRenderer.assets();
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
         if (!hookLogged) {
             hookLogged = true;
-            LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}",
-                    assets != null, ships.size());
+            long distantCandidates = ships.stream().filter(ship -> {
+                double dx = ship.x(), dy = ship.y(), dz = ship.z();
+                return dx * dx + dy * dy + dz * dz > VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE;
+            }).count();
+            LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}, distantCandidates={}",
+                    assets != null, ships.size(), distantCandidates);
         }
         if (assets == null || ships.isEmpty()) return;
 
@@ -90,9 +98,13 @@ public final class VoxyLayerRenderer {
             draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ,
                     depthCompare, farClipMode, sceneDepthTexture);
             lastSuccessfulRenderNanos = System.nanoTime();
+            consecutiveFailures = 0;
+            retryAfterNanos = 0L;
         } catch (Throwable error) {
-            failed = true;
-            LOGGER.error("Sky Traffic Voxy layer disabled after an error; vanilla rendering will remain enabled", error);
+            consecutiveFailures++;
+            retryAfterNanos = System.nanoTime() + 5_000_000_000L;
+            LOGGER.error("Sky Traffic Voxy render attempt failed ({} consecutive); will retry in 5 seconds",
+                    consecutiveFailures, error);
         }
     }
 
@@ -278,8 +290,11 @@ public final class VoxyLayerRenderer {
                 commands.add(new DrawCommand(mesh, mvp));
             }
 
-            // Opaque hull first, with normal depth writes.
+            // Voxy's scene depth is checked explicitly in the fragment shader.
+            // The destination depth may be stale when Iris owns composition.
+            // Draw opaque ships far-to-near and write their depth for glass.
             glDisable(GL_BLEND);
+            glDepthFunc(GL_ALWAYS);
             glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
             for (DrawCommand command : commands) {
@@ -290,6 +305,8 @@ public final class VoxyLayerRenderer {
             // write depth, so the light behind them remains visible.
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            // Opaque ships have populated the destination depth buffer.
+            glDepthFunc(depthCompare);
             glDepthMask(false);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 0.44F);
             for (DrawCommand command : commands) {
@@ -316,6 +333,124 @@ public final class VoxyLayerRenderer {
             glBindVertexArray(oldVao);
             glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer);
         }
+    }
+
+
+    /**
+     * Draws opaque traffic geometry into Iris' active shadow depth target.
+     * Iris invokes this callback after opaque terrain with shadow-camera matrices.
+     */
+    public static void renderShadow(Matrix4f projection, Matrix4f modelView,
+                                    double cameraX, double cameraY, double cameraZ) {
+        TrafficAssets assets = TrafficRenderer.assets();
+        List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
+        if (assets == null || ships.isEmpty()) return;
+
+        try {
+            ensureShadowProgram();
+            int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
+            int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
+            int oldArrayBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+            int oldDepthFunc = glGetInteger(GL_DEPTH_FUNC);
+            boolean oldDepthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
+            boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
+            boolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+            boolean blendWasEnabled = glIsEnabled(GL_BLEND);
+
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                ByteBuffer oldColorMask = stack.malloc(4);
+                glGetBooleanv(GL_COLOR_WRITEMASK, oldColorMask);
+                try {
+                    glEnable(GL_DEPTH_TEST);
+                    glDepthMask(true);
+                    glColorMask(false, false, false, false);
+                    glDisable(GL_BLEND);
+                    glDisable(GL_CULL_FACE);
+                    glUseProgram(shadowProgram);
+
+                    for (TrafficSim.Ship ship : ships) {
+                        if (ship.scale() <= 0.001) continue;
+                        double dx = ship.x() - cameraX;
+                        double dy = ship.y() - cameraY;
+                        double dz = ship.z() - cameraZ;
+                        double distanceSq = dx * dx + dy * dy + dz * dz;
+                        if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
+
+                        TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
+                        MeshPart opaque = mesh(model, false).opaque();
+                        if (opaque.vertexCount() == 0) continue;
+
+                        Matrix4f mvp = new Matrix4f(projection)
+                                .mul(modelView)
+                                .translate((float) dx, (float) dy, (float) dz)
+                                .rotateY((float) (-Math.PI / 2.0))
+                                .scale((float) ship.scale())
+                                .translate((float) (-model.sizeX() / 2.0),
+                                        (float) (-model.sizeY() / 2.0),
+                                        (float) (-model.sizeZ() / 2.0));
+                        drawShadowPart(mvp, opaque);
+                    }
+                } finally {
+                    glColorMask(oldColorMask.get(0) != 0, oldColorMask.get(1) != 0,
+                            oldColorMask.get(2) != 0, oldColorMask.get(3) != 0);
+                }
+            } finally {
+                glDepthFunc(oldDepthFunc);
+                glDepthMask(oldDepthMask);
+                if (depthWasEnabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+                if (cullWasEnabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+                if (blendWasEnabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+                glUseProgram(oldProgram);
+                glBindVertexArray(oldVao);
+                glBindBuffer(GL_ARRAY_BUFFER, oldArrayBuffer);
+            }
+        } catch (Throwable error) {
+            LOGGER.error("Sky Traffic: Iris shadow geometry pass failed; normal traffic rendering remains enabled", error);
+        }
+    }
+
+    private static void ensureShadowProgram() {
+        if (shadowProgram != 0) return;
+        String vertexSource = """
+                #version 330 core
+                layout(location = 0) in vec3 aPosition;
+                uniform mat4 uMvp;
+                void main() {
+                    gl_Position = uMvp * vec4(aPosition, 1.0);
+                }
+                """;
+        String fragmentSource = """
+                #version 330 core
+                void main() { }
+                """;
+        int vertex = compileShader(GL_VERTEX_SHADER, vertexSource);
+        int fragment = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+        int linked = glCreateProgram();
+        glAttachShader(linked, vertex);
+        glAttachShader(linked, fragment);
+        glLinkProgram(linked);
+        if (glGetProgrami(linked, GL_LINK_STATUS) == GL_FALSE) {
+            String log = glGetProgramInfoLog(linked);
+            glDeleteProgram(linked);
+            glDeleteShader(vertex);
+            glDeleteShader(fragment);
+            throw new IllegalStateException("Iris shadow shader link failed: " + log);
+        }
+        glDeleteShader(vertex);
+        glDeleteShader(fragment);
+        shadowProgram = linked;
+        shadowMvpLocation = glGetUniformLocation(shadowProgram, "uMvp");
+        LOGGER.info("Sky Traffic: Iris shadow depth renderer initialized");
+    }
+
+    private static void drawShadowPart(Matrix4f mvp, MeshPart part) {
+        if (part.vertexCount() == 0) return;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
+            glUniformMatrix4fv(shadowMvpLocation, false, matrix);
+        }
+        glBindVertexArray(part.vao());
+        glDrawArrays(GL_TRIANGLES, 0, part.vertexCount());
     }
 
     private static void ensureProgram() {
