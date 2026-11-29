@@ -209,21 +209,23 @@ public final class VoxyLayerRenderer {
      * vanilla terrain occlude traffic consistently.
      */
     private static int readSceneDepthTexture(Object voxySystem, int sourceDepthTexture) {
-        // renderOpaque supplies the depth texture for the opaque scene. Prefer it:
-        // fbTranslucent may still be cleared at this hook and would make ships
-        // appear through walls when sampled as the scene depth.
-        if (sourceDepthTexture != 0) return sourceDepthTexture;
-
+        // Voxy LOD terrain lives in its own opaque framebuffer. The texture passed
+        // to renderOpaque can be the source world's depth and omit Voxy geometry,
+        // which makes ships appear on top of distant terrain.
         try {
             Object pipeline = field(voxySystem, "pipeline");
             Object depthFramebuffer = field(pipeline, "fb");
             Method getDepthTex = depthFramebuffer.getClass().getMethod("getDepthTex");
             Object texture = getDepthTex.invoke(depthFramebuffer);
-            return ((Number) field(texture, "id")).intValue();
+            int voxyDepth = ((Number) field(texture, "id")).intValue();
+            if (voxyDepth != 0) return voxyDepth;
         } catch (ReflectiveOperationException | RuntimeException error) {
-            LOGGER.warn("Could not access Voxy opaque depth texture; distant ships will be skipped", error);
-            return 0;
+            LOGGER.warn("Could not access Voxy opaque depth texture; trying renderOpaque source depth", error);
         }
+
+        if (sourceDepthTexture != 0) return sourceDepthTexture;
+        LOGGER.warn("No usable scene depth texture; distant ships will be skipped to avoid rendering through terrain");
+        return 0;
     }
 
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
@@ -236,6 +238,11 @@ public final class VoxyLayerRenderer {
         int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
         int oldArrayBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
         int oldDepthFunc = glGetInteger(GL_DEPTH_FUNC);
+        // The Voxy depth convention belongs to its sampled depth texture. The
+        // destination framebuffer may use a different convention, so preserve
+        // its active comparison for ship-to-ship depth testing.
+        int destinationDepthCompare = oldDepthFunc == GL_LEQUAL || oldDepthFunc == GL_GEQUAL
+                ? oldDepthFunc : GL_LEQUAL;
         int oldFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         boolean oldDepthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
@@ -269,7 +276,7 @@ public final class VoxyLayerRenderer {
             // Sample Voxy's own depth for world occlusion, while using the
             // destination depth buffer to correctly sort ships against each other.
             glEnable(GL_DEPTH_TEST);
-            glDepthFunc(depthCompare);
+            glDepthFunc(destinationDepthCompare);
             glDepthMask(true);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
@@ -330,24 +337,16 @@ public final class VoxyLayerRenderer {
             // terrain occlusion, and use the destination depth buffer for ship-to-ship
             // occlusion. GL_ALWAYS here would let every later ship overwrite nearer ones.
             glDisable(GL_BLEND);
-            glDepthFunc(depthCompare);
+            glDepthFunc(destinationDepthCompare);
             glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
             for (DrawCommand command : commands) {
                 drawPart(command.mvp(), command.mesh().opaque());
             }
 
-            // Stained-glass engine panels are blended back-to-front and do not
-            // write depth, so the light behind them remains visible.
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            // Opaque ships have populated the destination depth buffer.
-            glDepthFunc(depthCompare);
-            glDepthMask(false);
-            glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 0.44F);
-            for (DrawCommand command : commands) {
-                drawPart(command.mvp(), command.mesh().translucent());
-            }
+            // All ship geometry is rendered opaque and writes depth. This prevents
+            // one ship's glass-like model blocks from revealing ships behind it.
+
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
             glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
@@ -845,11 +844,12 @@ public final class VoxyLayerRenderer {
     }
 
     private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
+        // Traffic ships must occlude one another. Treat model glass blocks as
+        // opaque geometry in this pass instead of blending the entire cube.
         FloatBuilder opaque = new FloatBuilder();
-        FloatBuilder translucent = new FloatBuilder();
         Minecraft minecraft = Minecraft.getInstance();
         for (TrafficAssets.ModelCube cube : cubes) {
-            FloatBuilder target = isTranslucentTexture(cube.texture()) ? translucent : opaque;
+            FloatBuilder target = opaque;
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             Set<String> faces = cube.faces();
@@ -860,7 +860,7 @@ public final class VoxyLayerRenderer {
             if (faces.contains("north")) face(target, spriteForFace(minecraft, cube.texture(), "north"), 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
             if (faces.contains("south")) face(target, spriteForFace(minecraft, cube.texture(), "south"), 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
-        return new GpuMesh(uploadPart(opaque), uploadPart(translucent));
+        return new GpuMesh(uploadPart(opaque), new MeshPart(0, 0, 0));
     }
 
     private static TextureAtlasSprite spriteForFace(Minecraft minecraft, String texture, String face) {
