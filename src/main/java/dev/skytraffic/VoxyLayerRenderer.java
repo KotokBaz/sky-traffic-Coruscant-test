@@ -32,10 +32,16 @@ public final class VoxyLayerRenderer {
     private static int mvpLocation;
     private static int colorLocation;
     private static boolean failed;
+    private static volatile long lastHookNanos;
 
     private VoxyLayerRenderer() { }
 
+    public static boolean isActive() {
+        return System.nanoTime() - lastHookNanos < 1_000_000_000L;
+    }
+
     public static void render(Object viewport) {
+        lastHookNanos = System.nanoTime();
         if (failed || viewport == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         if (assets == null || assets.lanes().isEmpty()) return;
