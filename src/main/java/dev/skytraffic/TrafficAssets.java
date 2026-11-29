@@ -10,6 +10,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -43,11 +45,15 @@ public final class TrafficAssets {
                 }
                 JsonArray size = requiredArray(model, "size");
                 List<ModelCube> cubes = readCubes(requiredArray(model, "cubes"));
+                double sizeX = size.get(0).getAsDouble();
+                double sizeY = size.get(1).getAsDouble();
+                double sizeZ = size.get(2).getAsDouble();
                 List<ModelCube> lodFar = model.has("lodFar")
                         ? readCubes(requiredArray(model, "lodFar")) : List.of();
-                models.add(new ShipModel(id, resource,
-                        size.get(0).getAsDouble(), size.get(1).getAsDouble(), size.get(2).getAsDouble(),
-                        cubes, lodFar));
+                if (!hasUsableFarLod(lodFar, sizeX, sizeY, sizeZ)) {
+                    lodFar = createFallbackFarLod(cubes);
+                }
+                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, cubes, lodFar));
             }
 
             double[] weights = new double[models.size()];
@@ -75,6 +81,59 @@ public final class TrafficAssets {
         } catch (IOException | RuntimeException exception) {
             throw new IllegalStateException("Could not load Sky Traffic assets", exception);
         }
+    }
+
+    private static boolean hasUsableFarLod(List<ModelCube> cubes, double sizeX, double sizeY, double sizeZ) {
+        if (cubes.isEmpty()) return false;
+        double maxX = 0, maxY = 0, maxZ = 0;
+        for (ModelCube cube : cubes) {
+            maxX = Math.max(maxX, cube.x1());
+            maxY = Math.max(maxY, cube.y1());
+            maxZ = Math.max(maxZ, cube.z1());
+        }
+        return maxX > 0 && maxY > 0 && maxZ > 0
+                && maxX <= sizeX * 1.10
+                && maxY <= sizeY * 1.10
+                && maxZ <= sizeZ * 1.10;
+    }
+
+    /**
+     * Older exports may contain a copied or out-of-bounds far LOD. Build a
+     * conservative fallback from the largest source cuboids, keeping a few
+     * emissive/glass pieces so distant ships retain their engine signature.
+     */
+    private static List<ModelCube> createFallbackFarLod(List<ModelCube> cubes) {
+        if (cubes.isEmpty()) return List.of();
+        Comparator<ModelCube> byArea = Comparator.comparingDouble(TrafficAssets::surfaceArea).reversed();
+        LinkedHashSet<ModelCube> selected = new LinkedHashSet<>();
+        cubes.stream()
+                .filter(cube -> isDistinctiveTexture(cube.texture()))
+                .sorted(byArea)
+                .limit(8)
+                .forEach(selected::add);
+        cubes.stream()
+                .sorted(byArea)
+                .filter(cube -> !selected.contains(cube))
+                .limit(Math.max(0, 32 - selected.size()))
+                .forEach(selected::add);
+        return List.copyOf(selected);
+    }
+
+    private static double surfaceArea(ModelCube cube) {
+        double x = Math.max(0, cube.x1() - cube.x0());
+        double y = Math.max(0, cube.y1() - cube.y0());
+        double z = Math.max(0, cube.z1() - cube.z0());
+        return x * y + y * z + z * x;
+    }
+
+    private static boolean isDistinctiveTexture(String texture) {
+        String path = texture.substring(texture.indexOf(':') + 1);
+        return path.endsWith("_stained_glass")
+                || path.contains("sea_lantern")
+                || path.contains("froglight")
+                || path.contains("glowstone")
+                || path.contains("shroomlight")
+                || path.contains("redstone_lamp");
     }
 
     private static List<ModelCube> readCubes(JsonArray array) {
