@@ -20,6 +20,7 @@ import net.minecraft.client.resources.model.sprite.SpriteId;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,6 +79,18 @@ public final class TrafficRenderer {
         double cameraX = camera.x;
         double cameraY = camera.y;
         double cameraZ = camera.z;
+
+        // Submit opaque traffic from far to near. The depth buffer remains
+        // authoritative, but deterministic ordering also protects renderers
+        // that batch custom geometry without preserving submission order.
+        ships = ships.stream()
+                .sorted(Comparator.comparingDouble((TrafficSim.Ship ship) -> {
+                    double dx = ship.x() - cameraX;
+                    double dy = ship.y() - cameraY;
+                    double dz = ship.z() - cameraZ;
+                    return dx * dx + dy * dy + dz * dz;
+                }).reversed())
+                .toList();
 
         PoseStack poses = context.poseStack();
         for (TrafficSim.Ship ship : ships) {
