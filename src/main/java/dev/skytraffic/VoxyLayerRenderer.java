@@ -109,7 +109,7 @@ public final class VoxyLayerRenderer {
                             .translate((float) dx, (float) dy, (float) dz)
                             .rotateY((float) -Math.PI / 2.0)
                             .scale((float) ship.scale())
-                            .translate(-model.sizeX() / 2.0F, -model.sizeY() / 2.0F, -model.sizeZ() / 2.0F);
+                            .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
 
                     try (MemoryStack stack = MemoryStack.stackPush()) {
                         FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
