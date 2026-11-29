@@ -1,0 +1,11 @@
+{
+  "required": false,
+  "package": "dev.skytraffic.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "VoxyRenderSystemMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
