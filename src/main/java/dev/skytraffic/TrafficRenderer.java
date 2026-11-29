@@ -17,7 +17,6 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.sprite.SpriteId;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
@@ -136,7 +135,7 @@ public final class TrafficRenderer {
             float v0 = sprite.getV0(), v1 = sprite.getV1();
 
             if (cube.faces().contains("west")) {
-                quad(buffer, pose, sprite, -1, 0, 0,
+                quad(buffer, pose, sprite, packedLight, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
@@ -168,13 +167,13 @@ public final class TrafficRenderer {
         }
     }
 
-    private static void quad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite,
+    private static void quad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite, int packedLight,
                              float nx, float ny, float nz,
                              float ax, float ay, float az, float au, float av,
                              float bx, float by, float bz, float bu, float bv,
                              float cx, float cy, float cz, float cu, float cv,
                              float dx, float dy, float dz, float du, float dv) {
-        vertex(buffer, pose, ax, ay, az, au, av, nx, ny, nz);
+        vertex(buffer, pose, ax, ay, az, au, av, nx, ny, nz, packedLight);
         vertex(buffer, pose, bx, by, bz, bu, bv, nx, ny, nz);
         vertex(buffer, pose, cx, cy, cz, cu, cv, nx, ny, nz);
         vertex(buffer, pose, dx, dy, dz, du, dv, nx, ny, nz);
@@ -182,7 +181,7 @@ public final class TrafficRenderer {
 
     private static void vertex(VertexConsumer buffer, PoseStack.Pose pose,
                                float x, float y, float z, float u, float v,
-                               float nx, float ny, float nz) {
+                               float nx, float ny, float nz, int packedLight) {
         buffer.addVertex(pose, x, y, z)
                 .setColor(0xFFD0D0D0)
                 .setUv(u, v)
