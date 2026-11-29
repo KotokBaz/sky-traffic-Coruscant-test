@@ -22,7 +22,7 @@ public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
     private static final double FAR_LOD_DISTANCE_SQ = 512.0 * 512.0;
-    private static final float[] SHIP_COLOR = {0.78F, 0.84F, 0.92F, 1.0F};
+    private static final float[] SHIP_COLOR = {0.82F, 0.82F, 0.82F, 1.0F};
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
     private static int program;
@@ -134,7 +134,7 @@ public final class VoxyLayerRenderer {
                 double dy = ship.y() - cameraY;
                 double dz = ship.z() - cameraZ;
                 double distanceSq = dx * dx + dy * dy + dz * dz;
-                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
+                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= 640.0 * 640.0) continue;
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
                 boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
