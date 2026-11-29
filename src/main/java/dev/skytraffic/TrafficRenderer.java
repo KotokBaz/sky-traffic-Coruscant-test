@@ -78,9 +78,6 @@ public final class TrafficRenderer {
         double cameraY = camera.y;
         double cameraZ = camera.z;
 
-        // Voxy uses the exact same interpolated ship states for this frame.
-        if (VoxyLayerRenderer.isActive()) return;
-
         PoseStack poses = context.poseStack();
         for (TrafficSim.Ship ship : ships) {
             if (ship.scale() <= 0.001) continue;
@@ -121,7 +118,7 @@ public final class TrafficRenderer {
             List<TrafficAssets.ModelCube> source = farLod ? model.lodFar() : model.cubes();
             Minecraft minecraft = Minecraft.getInstance();
             List<ResolvedCube> cubes = source.stream().map(cube -> {
-                Identifier textureId = Identifier.parse(cube.texture());
+                Identifier textureId = Identifier.parse("minecraft:block/white_concrete");
                 TextureAtlasSprite sprite = minecraft.getAtlasManager()
                         .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                 return new ResolvedCube(cube, sprite);
@@ -189,7 +186,7 @@ public final class TrafficRenderer {
                                float x, float y, float z, float u, float v,
                                float nx, float ny, float nz) {
         buffer.addVertex(pose, x, y, z)
-                .setColor(-1)
+                .setColor(0xFFD0D0D0)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(LightCoordsUtil.FULL_BRIGHT)
