@@ -62,14 +62,14 @@ public final class VoxyLayerRenderer {
         if (failed || viewport == null || voxySystem == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
+        if (!hookLogged) {
+            hookLogged = true;
+            LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}",
+                    assets != null, ships.size());
+        }
         if (assets == null || ships.isEmpty()) return;
 
         try {
-            if (!hookLogged) {
-                hookLogged = true;
-                LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; drawing {} traffic ships", ships.size());
-            }
-
             Matrix4f projection = (Matrix4f) field(viewport, "projection");
             Matrix4f modelView = (Matrix4f) field(viewport, "modelView");
             double cameraX = ((Number) field(viewport, "cameraX")).doubleValue();
@@ -206,7 +206,10 @@ public final class VoxyLayerRenderer {
         int oldTexture1;
         int oldSampler1;
         int[] oldViewport = new int[4];
+        int[] oldScissorBox = new int[4];
         glGetIntegerv(GL_VIEWPORT, oldViewport);
+        glGetIntegerv(GL_SCISSOR_BOX, oldScissorBox);
+        boolean scissorWasEnabled = glIsEnabled(GL_SCISSOR_TEST);
         glActiveTexture(GL_TEXTURE0);
         oldTexture0 = glGetInteger(GL_TEXTURE_BINDING_2D);
         oldSampler0 = glGetIntegeri(GL_SAMPLER_BINDING, 0);
@@ -215,6 +218,9 @@ public final class VoxyLayerRenderer {
         oldSampler1 = glGetIntegeri(GL_SAMPLER_BINDING, 1);
 
         try {
+            // A shader pack or Voxy pass may leave a restricted scissor region.
+            // Traffic uses the full viewport and performs its own scene-depth test.
+            glDisable(GL_SCISSOR_TEST);
             // Sample Voxy's own depth for world occlusion, while using the
             // destination depth buffer to correctly sort ships against each other.
             glEnable(GL_DEPTH_TEST);
@@ -291,6 +297,8 @@ public final class VoxyLayerRenderer {
             }
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
+            glScissor(oldScissorBox[0], oldScissorBox[1], oldScissorBox[2], oldScissorBox[3]);
+            if (scissorWasEnabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, oldTexture1);
             glBindSampler(1, oldSampler1);
