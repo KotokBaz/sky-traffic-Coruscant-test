@@ -30,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TrafficRenderer {
     // Vanilla only owns the near field; the optional Voxy pass owns the distant field.
     private static final double MAX_RENDER_DISTANCE = 384.0;
-    private static final double FAR_LOD_DISTANCE = 192.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
@@ -109,9 +108,7 @@ public final class TrafficRenderer {
             if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
 
             TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
-            boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
-                    && hasUsableFarLod(model);
-            ResolvedGeometry geometry = resolveGeometry(model, useFarLod);
+            ResolvedGeometry geometry = resolveGeometry(model);
 
             poses.pushPose();
             poses.translate(dx, dy, dz);
@@ -121,10 +118,8 @@ public final class TrafficRenderer {
             poses.scale(scale, scale, scale);
             poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
 
-            BlockPos lightPos = BlockPos.containing(ship.x(), ship.y(), ship.z());
-            int packedLight = LightCoordsUtil.pack(
-                    level.getBrightness(LightLayer.BLOCK, lightPos),
-                    level.getBrightness(LightLayer.SKY, lightPos));
+            float[] light = skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
+            int packedLight = LightCoordsUtil.pack(Math.round(light[0] * 15.0F), Math.round(light[1] * 15.0F));
             if (!geometry.opaqueCubes().isEmpty()) {
                 context.submitNodeCollector().submitCustomGeometry(
                         poses, geometry.opaqueRenderType(),
@@ -139,40 +134,36 @@ public final class TrafficRenderer {
         }
     }
 
+    /**
+     * Block and sky light as 0..1 values, in that order. Ships far from the player
+     * sit in chunks that are not loaded, where the light engine reports 0 and would
+     * render them black, so assume open sky and no block light there.
+     */
+    static float[] skyAndBlockLight(ClientLevel level, double x, double y, double z) {
+        if (level == null) return new float[] {0.0F, 1.0F};
+        BlockPos pos = BlockPos.containing(x, y, z);
+        if (!level.hasChunkAt(pos)) return new float[] {0.0F, 1.0F};
+        return new float[] {
+                level.getBrightness(LightLayer.BLOCK, pos) / 15.0F,
+                level.getBrightness(LightLayer.SKY, pos) / 15.0F};
+    }
+
     static TrafficAssets assets() { return assets; }
 
     static List<TrafficSim.Ship> frameShips() { return frameShips; }
 
-    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model, boolean farLod) {
-        String cacheKey = model.id() + (farLod ? ":far" : ":full");
-        return GEOMETRY_CACHE.computeIfAbsent(cacheKey, ignored -> {
+    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
+        return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
-            List<TrafficAssets.ModelCube> source = farLod ? model.lodFar() : model.cubes();
-            float scaleX = 1.0F, scaleY = 1.0F, scaleZ = 1.0F;
-            if (farLod) {
-                float maxX = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::x1).max().orElse(0);
-                float maxY = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::y1).max().orElse(0);
-                float maxZ = (float) source.stream().mapToDouble(TrafficAssets.ModelCube::z1).max().orElse(0);
-                scaleX = (float) model.sizeX() / maxX;
-                scaleY = (float) model.sizeY() / maxY;
-                scaleZ = (float) model.sizeZ() / maxZ;
-            }
-            final float sx = scaleX, sy = scaleY, sz = scaleZ;
-            List<ResolvedCube> resolved = source.stream().map(cube -> {
-                TrafficAssets.ModelCube geometryCube = farLod
-                        ? new TrafficAssets.ModelCube(
-                                cube.x0() * sx, cube.y0() * sy, cube.z0() * sz,
-                                cube.x1() * sx, cube.y1() * sy, cube.z1() * sz,
-                                cube.texture(), cube.faces())
-                        : cube;
+            List<ResolvedCube> resolved = model.cubes().stream().map(cube -> {
                 Map<String, TextureAtlasSprite> faceSprites = new HashMap<>();
-                for (String face : geometryCube.faces()) {
-                    Identifier textureId = faceTextureId(geometryCube.texture(), face);
+                for (String face : cube.faces()) {
+                    Identifier textureId = faceTextureId(cube.texture(), face);
                     TextureAtlasSprite sprite = minecraft.getAtlasManager()
                             .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
                     faceSprites.put(face, sprite);
                 }
-                return new ResolvedCube(geometryCube, Map.copyOf(faceSprites));
+                return new ResolvedCube(cube, Map.copyOf(faceSprites));
             }).toList();
             Identifier atlasTexture = resolved.getFirst().faceSprites().values().iterator().next().atlasLocation();
             List<ResolvedCube> opaque = resolved.stream()
@@ -182,20 +173,6 @@ public final class TrafficRenderer {
             return new ResolvedGeometry(opaque, translucent,
                     RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
         });
-    }
-
-    static boolean hasUsableFarLod(TrafficAssets.ShipModel model) {
-        if (model.lodFar().isEmpty()) return false;
-        double maxX = 0, maxY = 0, maxZ = 0;
-        for (TrafficAssets.ModelCube cube : model.lodFar()) {
-            maxX = Math.max(maxX, cube.x1());
-            maxY = Math.max(maxY, cube.y1());
-            maxZ = Math.max(maxZ, cube.z1());
-        }
-        return maxX > 0 && maxY > 0 && maxZ > 0
-                && maxX <= model.sizeX() * 1.10
-                && maxY <= model.sizeY() * 1.10
-                && maxZ <= model.sizeZ() * 1.10;
     }
 
     /**

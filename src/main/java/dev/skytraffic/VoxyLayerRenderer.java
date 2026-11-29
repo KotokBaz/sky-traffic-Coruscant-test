@@ -1,6 +1,9 @@
 package dev.skytraffic;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.sprite.SpriteId;
@@ -31,10 +34,11 @@ import static org.lwjgl.opengl.GL33C.*;
 /** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
-    private static final double MAX_DISTANCE = 3500.0;
+    // The world is a 3759-block square (centre 957, -249), so the longest possible
+    // horizontal view of a ship is its diagonal, about 5316 blocks. Keep margin for altitude.
+    private static final double MAX_DISTANCE = 6000.0;
     private static final double VANILLA_HANDOFF_DISTANCE = 384.0;
     private static final float[] SHIP_COLOR = {1.0F, 1.0F, 1.0F, 1.0F};
-    private static final double FAR_LOD_DISTANCE = 600.0;
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
     private static int program;
@@ -54,6 +58,23 @@ public final class VoxyLayerRenderer {
     private static boolean hookLogged;
     private static boolean depthWarningLogged;
     private static volatile long lastSuccessfulRenderNanos;
+    private static int irisProgram;
+    private static int irisMvpLocation;
+    private static int irisAtlasLocation;
+    private static int irisLightLocation;
+    private static boolean pathLogged;
+    // Diagnostics, logged every few seconds so a test run shows where traffic stops.
+    private static long statHookCalls;
+    private static long statDrawnFrames;
+    private static long lastStatsNanos;
+    private static String statPath = "none";
+    private static int statTotalShips;
+    private static int statDrawnShips;
+    private static double statNearest = -1;
+    private static double statFarthest = -1;
+    private static int statDrawBuffer0;
+    private static int statFramebuffer;
+    private static int statGlError;
 
     private VoxyLayerRenderer() { }
 
@@ -63,6 +84,8 @@ public final class VoxyLayerRenderer {
 
     /** Called after Voxy has composited its colour and depth into the destination framebuffer. */
     public static void render(Object voxySystem, Object viewport, int sourceDepthTexture) {
+        statHookCalls++;
+        maybeLogStats();
         if (viewport == null || voxySystem == null || System.nanoTime() < retryAfterNanos) return;
         TrafficAssets assets = TrafficRenderer.assets();
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
@@ -88,6 +111,18 @@ public final class VoxyLayerRenderer {
                 }
                 return;
             }
+            Object pipeline = field(voxySystem, "pipeline");
+            if (pipeline.getClass().getSimpleName().equals("IrisVoxyRenderPipeline")) {
+                logPathOnce("iris-voxy-gbuffer");
+                drawIrisPipeline(assets, ships, pipeline, viewport, projection, modelView,
+                        cameraX, cameraY, cameraZ, depthCompare);
+                statDrawnFrames++;
+                lastSuccessfulRenderNanos = System.nanoTime();
+                consecutiveFailures = 0;
+                retryAfterNanos = 0L;
+                return;
+            }
+            logPathOnce("normal-voxy-depth-texture");
             int sceneDepthTexture = readSceneDepthTexture(voxySystem, sourceDepthTexture);
             if (sceneDepthTexture == 0) return;
             int farClipMode = readFarClipMode(voxySystem, depthCompare);
@@ -272,9 +307,7 @@ public final class VoxyLayerRenderer {
                 if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE) continue;
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                boolean useFarLod = distanceSq >= FAR_LOD_DISTANCE * FAR_LOD_DISTANCE
-                        && TrafficRenderer.hasUsableFarLod(model);
-                GpuMesh mesh = mesh(model, useFarLod);
+                GpuMesh mesh = mesh(model);
                 if (mesh.opaque().vertexCount() == 0 && mesh.translucent().vertexCount() == 0) continue;
 
                 Matrix4f mvp = new Matrix4f(projection)
@@ -310,6 +343,7 @@ public final class VoxyLayerRenderer {
             }
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
+            glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
             glScissor(oldScissorBox[0], oldScissorBox[1], oldScissorBox[2], oldScissorBox[3]);
             if (scissorWasEnabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
             glActiveTexture(GL_TEXTURE1);
@@ -373,7 +407,7 @@ public final class VoxyLayerRenderer {
                         if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
 
                         TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                        MeshPart opaque = mesh(model, false).opaque();
+                        MeshPart opaque = mesh(model).opaque();
                         if (opaque.vertexCount() == 0) continue;
 
                         Matrix4f mvp = new Matrix4f(projection)
@@ -447,6 +481,256 @@ public final class VoxyLayerRenderer {
         }
         glBindVertexArray(part.vao());
         glDrawArrays(GL_TRIANGLES, 0, part.vertexCount());
+    }
+
+
+    /**
+     * Shader-pack path. With Iris, Voxy renders its terrain into its own framebuffers
+     * (an opaque one holding the packed gbuffer and a translucent one) and the shader
+     * pack reads LOD depth from those depth textures, not from the vanilla depth
+     * buffer. Photon even sets excludeLodsFromVanillaDepth, so anything drawn into the
+     * vanilla target is invisible to it. Draw the ships into Voxy's own buffers using
+     * the same projection, with hardware depth testing and the packed gbuffer format.
+     */
+    private static void drawIrisPipeline(TrafficAssets assets, List<TrafficSim.Ship> ships, Object pipeline,
+                                         Object viewport, Matrix4f projection, Matrix4f modelView,
+                                         double cameraX, double cameraY, double cameraZ,
+                                         int depthCompare) throws ReflectiveOperationException {
+        int opaqueFbo = framebufferId(field(pipeline, "fb"));
+        int translucentFbo = framebufferId(field(pipeline, "fbTranslucent"));
+        int width = ((Number) field(viewport, "width")).intValue();
+        int height = ((Number) field(viewport, "height")).intValue();
+        ensureIrisProgram();
+        int atlasTexture = blockAtlasTextureId();
+        if (atlasTexture == 0) throw new IllegalStateException("Could not resolve Minecraft block atlas texture");
+
+        ClientLevel level = Minecraft.getInstance().level;
+        List<DrawCommand> commands = new ArrayList<>();
+        int inRange = 0;
+        double nearest = Double.MAX_VALUE, farthest = 0;
+        for (TrafficSim.Ship ship : ships) {
+            if (ship.scale() <= 0.001) continue;
+            double dx = ship.x() - cameraX, dy = ship.y() - cameraY, dz = ship.z() - cameraZ;
+            double distanceSq = dx * dx + dy * dy + dz * dz;
+            if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE) continue;
+            inRange++;
+            TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
+            GpuMesh mesh = mesh(model);
+            if (mesh.opaque().vertexCount() == 0) continue;
+            Matrix4f mvp = new Matrix4f(projection)
+                    .mul(modelView)
+                    .translate((float) dx, (float) dy, (float) dz)
+                    .rotateY((float) (-Math.PI / 2.0))
+                    .scale((float) ship.scale())
+                    .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
+            float[] light = TrafficRenderer.skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
+            commands.add(new DrawCommand(mesh, mvp, light[0], light[1]));
+            double distance = Math.sqrt(distanceSq);
+            nearest = Math.min(nearest, distance);
+            farthest = Math.max(farthest, distance);
+        }
+        statTotalShips = ships.size();
+        statDrawnShips = commands.size();
+        statNearest = commands.isEmpty() ? -1 : nearest;
+        statFarthest = commands.isEmpty() ? -1 : farthest;
+        if (commands.isEmpty()) return;
+
+        GlSnapshot snapshot = GlSnapshot.capture();
+        statFramebuffer = snapshot.drawFramebuffer;
+        statDrawBuffer0 = glGetInteger(GL_DRAW_BUFFER0);
+        try {
+            glViewport(0, 0, width, height);
+            glDisable(GL_SCISSOR_TEST);
+            glDisable(GL_STENCIL_TEST);
+            glDisable(GL_BLEND);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(depthCompare);
+            glDepthMask(true);
+            glUseProgram(irisProgram);
+            glUniform1i(irisAtlasLocation, 1);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, atlasTexture);
+            glBindSampler(1, 0);
+
+            // Pass 1: packed gbuffer + depth into Voxy's opaque framebuffer.
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, opaqueFbo);
+            glColorMask(true, true, true, true);
+            for (DrawCommand command : commands) {
+                glUniform2f(irisLightLocation, command.blockLight(), command.skyLight());
+                drawPart(irisMvpLocation, command.mvp(), command.mesh().opaque());
+            }
+
+            // Pass 2: depth only into the translucent framebuffer. The shader pack
+            // reads this depth texture for LOD detection, so ships must be in it too.
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, translucentFbo);
+            glColorMask(false, false, false, false);
+            for (DrawCommand command : commands) {
+                drawPart(irisMvpLocation, command.mvp(), command.mesh().opaque());
+            }
+            statGlError = glGetError();
+        } finally {
+            snapshot.restore();
+        }
+    }
+
+    private static int framebufferId(Object depthFramebuffer) throws ReflectiveOperationException {
+        return ((Number) field(field(depthFramebuffer, "framebuffer"), "id")).intValue();
+    }
+
+    private static void ensureIrisProgram() {
+        if (irisProgram != 0) return;
+        String vertexSource = """
+                #version 330 core
+                layout(location = 0) in vec3 aPosition;
+                layout(location = 1) in vec3 aNormal;
+                layout(location = 2) in vec2 aUv;
+                uniform mat4 uMvp;
+                out vec3 vNormal;
+                out vec2 vUv;
+                void main() {
+                    // The model is rotated by -90 degrees around Y in the MVP.
+                    vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
+                    vUv = aUv;
+                    gl_Position = uMvp * vec4(aPosition, 1.0);
+                }
+                """;
+        // Same packing as Photon's voxy_opaque.glsl / include/utility/encoding.glsl.
+        String fragmentSource = """
+                #version 330 core
+                uniform sampler2D uBlockAtlas;
+                uniform vec2 uLightMap; // x = block light, y = sky light, 0..1
+                in vec3 vNormal;
+                in vec2 vUv;
+                layout(location = 0) out vec4 gbufferData0;
+                vec2 signNonZero(vec2 v) {
+                    return vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+                }
+                vec2 encodeUnitVector(vec3 v) {
+                    vec2 p = v.xy * (1.0 / (abs(v.x) + abs(v.y) + abs(v.z)));
+                    p = v.z <= 0.0 ? ((1.0 - abs(p.yx)) * signNonZero(p)) : p;
+                    return 0.5 * p + 0.5;
+                }
+                float packUnorm2x8(vec2 v) {
+                    return dot(floor(255.0 * v + 0.5), vec2(1.0 / 65535.0, 256.0 / 65535.0));
+                }
+                void main() {
+                    vec4 texel = texture(uBlockAtlas, vUv);
+                    if (texel.a < 0.08) discard;
+                    vec3 normal = normalize(vNormal);
+                    gbufferData0.x = packUnorm2x8(texel.rg);
+                    gbufferData0.y = packUnorm2x8(vec2(texel.b, 0.0));
+                    gbufferData0.z = packUnorm2x8(encodeUnitVector(normal));
+                    gbufferData0.w = packUnorm2x8(uLightMap);
+                }
+                """;
+        int vertex = compileShader(GL_VERTEX_SHADER, vertexSource);
+        int fragment = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+        int linked = glCreateProgram();
+        glAttachShader(linked, vertex);
+        glAttachShader(linked, fragment);
+        glLinkProgram(linked);
+        if (glGetProgrami(linked, GL_LINK_STATUS) == GL_FALSE) {
+            String log = glGetProgramInfoLog(linked);
+            glDeleteProgram(linked);
+            glDeleteShader(vertex);
+            glDeleteShader(fragment);
+            throw new IllegalStateException("Sky Traffic Iris gbuffer shader link failed: " + log);
+        }
+        glDeleteShader(vertex);
+        glDeleteShader(fragment);
+        irisProgram = linked;
+        irisMvpLocation = glGetUniformLocation(irisProgram, "uMvp");
+        irisAtlasLocation = glGetUniformLocation(irisProgram, "uBlockAtlas");
+        irisLightLocation = glGetUniformLocation(irisProgram, "uLightMap");
+        LOGGER.info("Sky Traffic: Iris/Voxy packed-gbuffer ship shader initialized");
+    }
+
+    private static void logPathOnce(String path) {
+        statPath = path;
+        if (pathLogged) return;
+        pathLogged = true;
+        LOGGER.info("Sky Traffic: Voxy render path selected: {}", path);
+    }
+
+    private static void maybeLogStats() {
+        long now = System.nanoTime();
+        if (now - lastStatsNanos < 5_000_000_000L) return;
+        lastStatsNanos = now;
+        LOGGER.info("Sky Traffic Voxy stats: path={} hookCalls={} drawnFrames={} ships(total/drawn)={}/{} "
+                        + "nearest={} farthest={} fbo={} drawBuffer0={} glError={}",
+                statPath, statHookCalls, statDrawnFrames, statTotalShips, statDrawnShips,
+                Math.round(statNearest), Math.round(statFarthest), statFramebuffer, statDrawBuffer0, statGlError);
+    }
+
+    /** Captures and restores the GL state the ship pass touches. */
+    private static final class GlSnapshot {
+        int program, vao, arrayBuffer, depthFunc, drawFramebuffer, activeTexture, texture0, sampler0, texture1, sampler1;
+        int blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha;
+        boolean depthMask, depthTest, cull, blend, stencil, scissor;
+        final int[] viewport = new int[4];
+        final int[] scissorBox = new int[4];
+        final boolean[] colorMask = new boolean[4];
+
+        static GlSnapshot capture() {
+            GlSnapshot s = new GlSnapshot();
+            s.program = glGetInteger(GL_CURRENT_PROGRAM);
+            s.vao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
+            s.arrayBuffer = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+            s.depthFunc = glGetInteger(GL_DEPTH_FUNC);
+            s.drawFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+            s.depthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
+            s.depthTest = glIsEnabled(GL_DEPTH_TEST);
+            s.cull = glIsEnabled(GL_CULL_FACE);
+            s.blend = glIsEnabled(GL_BLEND);
+            s.stencil = glIsEnabled(GL_STENCIL_TEST);
+            s.scissor = glIsEnabled(GL_SCISSOR_TEST);
+            s.blendSrcRgb = glGetInteger(GL_BLEND_SRC_RGB);
+            s.blendDstRgb = glGetInteger(GL_BLEND_DST_RGB);
+            s.blendSrcAlpha = glGetInteger(GL_BLEND_SRC_ALPHA);
+            s.blendDstAlpha = glGetInteger(GL_BLEND_DST_ALPHA);
+            glGetIntegerv(GL_VIEWPORT, s.viewport);
+            glGetIntegerv(GL_SCISSOR_BOX, s.scissorBox);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                ByteBuffer mask = stack.malloc(4);
+                glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+                for (int i = 0; i < 4; i++) s.colorMask[i] = mask.get(i) != 0;
+            }
+            s.activeTexture = glGetInteger(GL_ACTIVE_TEXTURE);
+            glActiveTexture(GL_TEXTURE0);
+            s.texture0 = glGetInteger(GL_TEXTURE_BINDING_2D);
+            s.sampler0 = glGetIntegeri(GL_SAMPLER_BINDING, 0);
+            glActiveTexture(GL_TEXTURE1);
+            s.texture1 = glGetInteger(GL_TEXTURE_BINDING_2D);
+            s.sampler1 = glGetIntegeri(GL_SAMPLER_BINDING, 1);
+            glActiveTexture(s.activeTexture);
+            return s;
+        }
+
+        void restore() {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            glScissor(scissorBox[0], scissorBox[1], scissorBox[2], scissorBox[3]);
+            if (scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+            glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, texture1);
+            glBindSampler(1, sampler1);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, texture0);
+            glBindSampler(0, sampler0);
+            glActiveTexture(activeTexture);
+            glDepthFunc(depthFunc);
+            glDepthMask(depthMask);
+            glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+            if (depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+            if (cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+            if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+            if (stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+            glUseProgram(program);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER, arrayBuffer);
+        }
     }
 
     private static void ensureProgram() {
@@ -549,45 +833,18 @@ public final class VoxyLayerRenderer {
         return shader;
     }
 
-    private static boolean hasUsableFarLod(TrafficAssets.ShipModel model) {
-        if (model.lodFar().isEmpty()) return false;
-        float maxX = 0, maxY = 0, maxZ = 0;
-        for (TrafficAssets.ModelCube cube : model.lodFar()) {
-            if (cube.x0() < -0.01F || cube.y0() < -0.01F || cube.z0() < -0.01F) return false;
-            maxX = Math.max(maxX, cube.x1());
-            maxY = Math.max(maxY, cube.y1());
-            maxZ = Math.max(maxZ, cube.z1());
-        }
-        // Some imported LODs were copied from another ship. Reject those
-        // rather than drawing a distant, incorrectly-sized silhouette.
-        return maxX > 0 && maxY > 0 && maxZ > 0
-                && maxX <= model.sizeX() * 1.10
-                && maxY <= model.sizeY() * 1.10
-                && maxZ <= model.sizeZ() * 1.10;
+    private static GpuMesh mesh(TrafficAssets.ShipModel model) {
+        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.cubes()));
     }
 
-    private static GpuMesh mesh(TrafficAssets.ShipModel model, boolean farLod) {
-        String key = model.id() + (farLod ? ":far" : ":full");
-        return MESHES.computeIfAbsent(key, ignored -> upload(farLod ? model.lodFar() : model.cubes(), model, farLod));
-    }
-
-    private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes, TrafficAssets.ShipModel model, boolean farLod) {
+    private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
         FloatBuilder opaque = new FloatBuilder();
         FloatBuilder translucent = new FloatBuilder();
         Minecraft minecraft = Minecraft.getInstance();
-        float maxX = 1, maxY = 1, maxZ = 1;
-        if (farLod) {
-            maxX = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::x1).max().orElse(model.sizeX());
-            maxY = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::y1).max().orElse(model.sizeY());
-            maxZ = (float) cubes.stream().mapToDouble(TrafficAssets.ModelCube::z1).max().orElse(model.sizeZ());
-        }
-        float scaleX = farLod ? (float) model.sizeX() / maxX : 1.0F;
-        float scaleY = farLod ? (float) model.sizeY() / maxY : 1.0F;
-        float scaleZ = farLod ? (float) model.sizeZ() / maxZ : 1.0F;
         for (TrafficAssets.ModelCube cube : cubes) {
             FloatBuilder target = isTranslucentTexture(cube.texture()) ? translucent : opaque;
-            float x0 = cube.x0() * scaleX, y0 = cube.y0() * scaleY, z0 = cube.z0() * scaleZ;
-            float x1 = cube.x1() * scaleX, y1 = cube.y1() * scaleY, z1 = cube.z1() * scaleZ;
+            float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
+            float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             Set<String> faces = cube.faces();
             if (faces.contains("west")) face(target, spriteForFace(minecraft, cube.texture(), "west"), -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
             if (faces.contains("east")) face(target, spriteForFace(minecraft, cube.texture(), "east"), 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
@@ -630,10 +887,14 @@ public final class VoxyLayerRenderer {
     }
 
     private static void drawPart(Matrix4f mvp, MeshPart part) {
+        drawPart(mvpLocation, mvp, part);
+    }
+
+    private static void drawPart(int mvpUniform, Matrix4f mvp, MeshPart part) {
         if (part.vertexCount() == 0) return;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matrix = mvp.get(stack.mallocFloat(16));
-            glUniformMatrix4fv(mvpLocation, false, matrix);
+            glUniformMatrix4fv(mvpUniform, false, matrix);
         }
         glBindVertexArray(part.vao());
         glDrawArrays(GL_TRIANGLES, 0, part.vertexCount());
@@ -689,7 +950,9 @@ public final class VoxyLayerRenderer {
 
     private record MeshPart(int vao, int vbo, int vertexCount) { }
     private record GpuMesh(MeshPart opaque, MeshPart translucent) { }
-    private record DrawCommand(GpuMesh mesh, Matrix4f mvp) { }
+    private record DrawCommand(GpuMesh mesh, Matrix4f mvp, float blockLight, float skyLight) {
+        DrawCommand(GpuMesh mesh, Matrix4f mvp) { this(mesh, mvp, 0.0F, 1.0F); }
+    }
 
     private static final class FloatBuilder {
         private float[] values = new float[8192];

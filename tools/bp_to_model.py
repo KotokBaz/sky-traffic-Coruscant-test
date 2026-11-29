@@ -216,45 +216,22 @@ def merge_touching(cubes):
             cubes = res
     return cubes
 
-def lod_far(blocks, factor=4):
-    """Грубый силуэт для дальнего LOD: ячейки factor^3, жадно склеенные."""
-    mn = [min(k[a] for k in blocks) for a in range(3)]
-    occ = set(tuple((k[a] - mn[a]) // factor for a in range(3)) for k in blocks)
-    cubes = []; seen = set()
-    for k in sorted(occ, key=lambda c: (c[1], c[2], c[0])):
-        if k in seen: continue
-        x, y, z = k; x1 = x
-        while (x1 + 1, y, z) in occ and (x1 + 1, y, z) not in seen: x1 += 1
-        z1 = z
-        while all((xx, y, z1 + 1) in occ and (xx, y, z1 + 1) not in seen for xx in range(x, x1 + 1)): z1 += 1
-        y1 = y
-        while all((xx, y1 + 1, zz) in occ and (xx, y1 + 1, zz) not in seen
-                  for xx in range(x, x1 + 1) for zz in range(z, z1 + 1)): y1 += 1
-        for xx in range(x, x1 + 1):
-            for yy in range(y, y1 + 1):
-                for zz in range(z, z1 + 1): seen.add((xx, yy, zz))
-        cubes.append({'from': [x * factor, y * factor, z * factor],
-                      'to': [(x1 + 1) * factor, (y1 + 1) * factor, (z1 + 1) * factor],
-                      'tex': 'minecraft:block/polished_andesite', 'faces': ['west', 'east', 'down', 'up', 'north', 'south']})
-    return cubes
-
 def main(src, dst):
     root = read_bp(src)
     blocks = load_blocks(root)
     cubes, size, mn = build(blocks)
-    far = lod_far(blocks)
     axis = max(range(3), key=lambda i: size[i] if i != 1 else -1)
     model = {
         'format': 'skytraffic-model-1', 'source': src.split('/')[-1],
         'size': size, 'lengthAxis': 'xyz'[axis], 'blockCount': len(blocks),
-        'cubes': cubes, 'lodFar': far,
+        'cubes': cubes,
     }
     json.dump(model, open(dst, 'w'), separators=(',', ':'))
     faces = sum(len(c['faces']) for c in cubes)
     mats = collections.Counter(c['tex'] for c in cubes)
     print(f"{src.split('/')[-1]}: размер {size[0]}x{size[1]}x{size[2]} блоков, длинная ось {'xyz'[axis]}, "
           f"блоков {len(blocks)} -> кубов {len(cubes)}, граней {faces} "
-          f"(без оптимизации ~{len(blocks) * 6} граней); дальний LOD: {len(far)} кубов")
+          f"(без оптимизации ~{len(blocks) * 6} граней)")
     print("  текстуры:", ', '.join(f"{k.split('/')[-1]}:{v}" for k, v in mats.most_common()))
 
 if __name__ == '__main__':
