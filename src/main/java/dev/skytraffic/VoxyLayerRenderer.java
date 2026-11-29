@@ -68,12 +68,8 @@ public final class VoxyLayerRenderer {
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
         if (!hookLogged) {
             hookLogged = true;
-            long distantCandidates = ships.stream().filter(ship -> {
-                double dx = ship.x(), dy = ship.y(), dz = ship.z();
-                return dx * dx + dy * dy + dz * dz > VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE;
-            }).count();
-            LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}, distantCandidates={}",
-                    assets != null, ships.size(), distantCandidates);
+            LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}",
+                    assets != null, ships.size());
         }
         if (assets == null || ships.isEmpty()) return;
 
