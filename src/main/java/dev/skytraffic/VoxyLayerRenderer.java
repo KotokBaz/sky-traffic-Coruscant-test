@@ -13,21 +13,28 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.lwjgl.opengl.GL11C.*;
+import static org.lwjgl.opengl.GL13C.*;
 import static org.lwjgl.opengl.GL15C.*;
 import static org.lwjgl.opengl.GL20C.*;
 import static org.lwjgl.opengl.GL30C.*;
+import static org.lwjgl.opengl.GL33C.*;
 
 /** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
-    private static final double VANILLA_HANDOFF_DISTANCE = 640.0;
+    private static final double VANILLA_HANDOFF_DISTANCE = 384.0;
     private static final float[] SHIP_COLOR = {0.82F, 0.82F, 0.82F, 1.0F};
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
     private static int program;
     private static int mvpLocation;
     private static int colorLocation;
+    private static int sceneDepthLocation;
+    private static int viewportOriginLocation;
+    private static int viewportSizeLocation;
+    private static int depthCompareLocation;
+    private static int depthSampler;
     private static boolean failed;
     private static boolean hookLogged;
     private static boolean depthWarningLogged;
@@ -40,7 +47,7 @@ public final class VoxyLayerRenderer {
     }
 
     /** Called after Voxy has composited its colour and depth into the destination framebuffer. */
-    public static void render(Object voxySystem, Object viewport) {
+    public static void render(Object voxySystem, Object viewport, int sourceDepthTexture) {
         if (failed || viewport == null || voxySystem == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
         List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
@@ -66,7 +73,9 @@ public final class VoxyLayerRenderer {
                 }
                 return;
             }
-            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ, depthCompare);
+            int sceneDepthTexture = readSceneDepthTexture(voxySystem, sourceDepthTexture);
+            if (sceneDepthTexture == 0) return;
+            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ, depthCompare, sceneDepthTexture);
             lastSuccessfulRenderNanos = System.nanoTime();
         } catch (Throwable error) {
             failed = true;
@@ -106,10 +115,36 @@ public final class VoxyLayerRenderer {
         }
     }
 
+
+    /**
+     * Voxy may composite its colour without copying its depth into Minecraft's
+     * destination framebuffer (notably with Iris shader packs). Read the depth
+     * attachment owned by Voxy's active pipeline so both Voxy terrain and
+     * vanilla terrain occlude traffic consistently.
+     */
+    private static int readSceneDepthTexture(Object voxySystem, int fallbackTexture) {
+        try {
+            Object pipeline = field(voxySystem, "pipeline");
+            Object depthFramebuffer;
+            try {
+                depthFramebuffer = field(pipeline, "fbTranslucent");
+            } catch (NoSuchFieldException ignored) {
+                depthFramebuffer = field(pipeline, "fb");
+            }
+            Method getDepthTex = depthFramebuffer.getClass().getMethod("getDepthTex");
+            Object texture = getDepthTex.invoke(depthFramebuffer);
+            int id = ((Number) field(texture, "id")).intValue();
+            return id != 0 ? id : fallbackTexture;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            LOGGER.warn("Could not access Voxy pipeline depth texture; falling back to vanilla scene depth", error);
+            return fallbackTexture;
+        }
+    }
+
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
                              Matrix4f projection, Matrix4f modelView,
                              double cameraX, double cameraY, double cameraZ,
-                             int depthCompare) {
+                             int depthCompare, int sceneDepthTexture) {
         ensureProgram();
 
         int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
@@ -121,16 +156,31 @@ public final class VoxyLayerRenderer {
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
         boolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
         boolean blendWasEnabled = glIsEnabled(GL_BLEND);
+        int oldActiveTexture = glGetInteger(GL_ACTIVE_TEXTURE);
+        int oldTexture0;
+        int oldSampler0;
+        int[] oldViewport = new int[4];
+        glGetIntegerv(GL_VIEWPORT, oldViewport);
+        glActiveTexture(GL_TEXTURE0);
+        oldTexture0 = glGetInteger(GL_TEXTURE_BINDING_2D);
+        oldSampler0 = glGetIntegeri(GL_SAMPLER_BINDING, 0);
 
         try {
-            glEnable(GL_DEPTH_TEST);
-            glDepthFunc(depthCompare);
-            // Ships must test against terrain depth but must not overwrite it.
+            // Voxy's own depth attachment is sampled explicitly. This also works
+            // when Iris does not copy Voxy depth into Minecraft's framebuffer.
+            glDisable(GL_DEPTH_TEST);
             glDepthMask(false);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
+            glBindSampler(0, depthSampler);
             glDisable(GL_CULL_FACE);
             glDisable(GL_BLEND);
             glUseProgram(program);
             glUniform4f(colorLocation, SHIP_COLOR[0], SHIP_COLOR[1], SHIP_COLOR[2], SHIP_COLOR[3]);
+            glUniform1i(sceneDepthLocation, 0);
+            glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
+            glUniform2f(viewportSizeLocation, oldViewport[2], oldViewport[3]);
+            glUniform1i(depthCompareLocation, depthCompare);
 
             for (TrafficSim.Ship ship : ships) {
                 if (ship.scale() <= 0.001) continue;
@@ -161,6 +211,10 @@ public final class VoxyLayerRenderer {
             }
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, oldTexture0);
+            glBindSampler(0, oldSampler0);
+            glActiveTexture(oldActiveTexture);
             glDepthFunc(oldDepthFunc);
             glDepthMask(oldDepthMask);
             if (depthWasEnabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
@@ -189,9 +243,19 @@ public final class VoxyLayerRenderer {
         String fragmentSource = """
                 #version 330 core
                 uniform vec4 uColor;
+                uniform sampler2D uSceneDepth;
+                uniform vec2 uViewportOrigin;
+                uniform vec2 uViewportSize;
+                uniform int uDepthCompare;
                 in vec3 vNormal;
                 out vec4 fragColor;
                 void main() {
+                    vec2 uv = (gl_FragCoord.xy - uViewportOrigin) / uViewportSize;
+                    float sceneDepth = texture(uSceneDepth, uv).r;
+                    // GL_LEQUAL for normal depth, GL_GEQUAL for reverse-Z.
+                    if (uDepthCompare == 515 && gl_FragCoord.z > sceneDepth + 0.000002) discard;
+                    if (uDepthCompare == 518 && gl_FragCoord.z < sceneDepth - 0.000002) discard;
+
                     vec3 normal = normalize(vNormal);
                     vec3 lightDir = normalize(vec3(-0.4, 0.8, 0.3));
                     float diffuse = max(dot(normal, lightDir), 0.0);
@@ -217,7 +281,14 @@ public final class VoxyLayerRenderer {
         program = linked;
         mvpLocation = glGetUniformLocation(program, "uMvp");
         colorLocation = glGetUniformLocation(program, "uColor");
-        LOGGER.info("Sky Traffic Voxy depth-tested lit layer initialized");
+        sceneDepthLocation = glGetUniformLocation(program, "uSceneDepth");
+        viewportOriginLocation = glGetUniformLocation(program, "uViewportOrigin");
+        viewportSizeLocation = glGetUniformLocation(program, "uViewportSize");
+        depthCompareLocation = glGetUniformLocation(program, "uDepthCompare");
+        depthSampler = glGenSamplers();
+        glSamplerParameteri(depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glSamplerParameteri(depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        LOGGER.info("Sky Traffic Voxy depth-texture-occluded lit layer initialized");
     }
 
     private static int compileShader(int type, String source) {
