@@ -21,7 +21,7 @@ import static org.lwjgl.opengl.GL30C.*;
 public final class VoxyLayerRenderer {
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     private static final double MAX_DISTANCE = 8192.0;
-    private static final double FAR_LOD_DISTANCE_SQ = 512.0 * 512.0;
+    private static final double VANILLA_HANDOFF_DISTANCE = 640.0;
     private static final float[] SHIP_COLOR = {0.82F, 0.82F, 0.82F, 1.0F};
     private static final Map<String, GpuMesh> MESHES = new HashMap<>();
 
@@ -30,20 +30,16 @@ public final class VoxyLayerRenderer {
     private static int colorLocation;
     private static boolean failed;
     private static boolean hookLogged;
-    private static boolean depthFallbackLogged;
+    private static boolean depthWarningLogged;
     private static volatile long lastSuccessfulRenderNanos;
 
     private VoxyLayerRenderer() { }
 
-    /** Vanilla rendering is suppressed only after the Voxy draw actually succeeds. */
     public static boolean isActive() {
         return !failed && System.nanoTime() - lastSuccessfulRenderNanos < 1_000_000_000L;
     }
 
-    /**
-     * Called at the tail of VoxyRenderSystem.renderOpaque, after Voxy has
-     * composited its colour and transformed its depth into the destination.
-     */
+    /** Called after Voxy has composited its colour and depth into the destination framebuffer. */
     public static void render(Object voxySystem, Object viewport) {
         if (failed || viewport == null || voxySystem == null) return;
         TrafficAssets assets = TrafficRenderer.assets();
@@ -62,10 +58,14 @@ public final class VoxyLayerRenderer {
             double cameraY = ((Number) field(viewport, "cameraY")).doubleValue();
             double cameraZ = ((Number) field(viewport, "cameraZ")).doubleValue();
 
-            // Voxy supports both normal Z and reverse-Z depth buffers.
-            // Using GL_LEQUAL unconditionally makes every ship fail depth
-            // testing when reverse-Z is enabled.
             int depthCompare = readDepthCompare(voxySystem);
+            if (depthCompare == 0) {
+                if (!depthWarningLogged) {
+                    depthWarningLogged = true;
+                    LOGGER.error("Sky Traffic: could not determine Voxy depth mode; skipping distant ships rather than drawing them through terrain");
+                }
+                return;
+            }
             draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ, depthCompare);
             lastSuccessfulRenderNanos = System.nanoTime();
         } catch (Throwable error) {
@@ -75,25 +75,33 @@ public final class VoxyLayerRenderer {
     }
 
     private static Object field(Object owner, String name) throws ReflectiveOperationException {
-        Field field = owner.getClass().getField(name);
-        return field.get(owner);
+        Class<?> type = owner.getClass();
+        while (type != null) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(owner);
+            } catch (NoSuchFieldException ignored) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private static int readDepthCompare(Object voxySystem) {
         try {
-            Field propertiesField = voxySystem.getClass().getDeclaredField("properties");
-            propertiesField.setAccessible(true);
-            Object properties = propertiesField.get(voxySystem);
-            Method compareMethod = properties.getClass().getMethod("closerEqualDepthCompare");
-            return ((Number) compareMethod.invoke(properties)).intValue();
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            if (!depthFallbackLogged) {
-                depthFallbackLogged = true;
-                LOGGER.warn("Could not read Voxy depth mode; drawing ships without depth testing as a visibility fallback", error);
+            Object properties = field(voxySystem, "properties");
+            Method compareMethod;
+            try {
+                compareMethod = properties.getClass().getMethod("closerEqualDepthCompare");
+            } catch (NoSuchMethodException ignored) {
+                compareMethod = properties.getClass().getDeclaredMethod("closerEqualDepthCompare");
+                compareMethod.setAccessible(true);
             }
-            // Visibility is preferable to silently hiding every ship. This
-            // fallback can draw ships through buildings and is only used if
-            // Voxy changes its RenderProperties API.
+            int compare = ((Number) compareMethod.invoke(properties)).intValue();
+            return compare == GL_LEQUAL || compare == GL_GEQUAL ? compare : 0;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            LOGGER.warn("Could not read Voxy depth mode; distant ships will be skipped to preserve terrain occlusion", error);
             return 0;
         }
     }
@@ -115,13 +123,10 @@ public final class VoxyLayerRenderer {
         boolean blendWasEnabled = glIsEnabled(GL_BLEND);
 
         try {
-            if (depthCompare != 0) {
-                glEnable(GL_DEPTH_TEST);
-                glDepthFunc(depthCompare);
-            } else {
-                glDisable(GL_DEPTH_TEST);
-            }
-            glDepthMask(true);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(depthCompare);
+            // Ships must test against terrain depth but must not overwrite it.
+            glDepthMask(false);
             glDisable(GL_CULL_FACE);
             glDisable(GL_BLEND);
             glUseProgram(program);
@@ -134,12 +139,10 @@ public final class VoxyLayerRenderer {
                 double dy = ship.y() - cameraY;
                 double dz = ship.z() - cameraZ;
                 double distanceSq = dx * dx + dy * dy + dz * dz;
-                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= 640.0 * 640.0) continue;
+                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE || distanceSq <= VANILLA_HANDOFF_DISTANCE * VANILLA_HANDOFF_DISTANCE) continue;
 
                 TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
-                        && model.id().equals("ship_01") && !model.lodFar().isEmpty();
-                GpuMesh mesh = mesh(model, farLod);
+                GpuMesh mesh = mesh(model);
                 if (mesh.vertexCount() == 0) continue;
 
                 Matrix4f mvp = new Matrix4f(projection)
@@ -174,17 +177,26 @@ public final class VoxyLayerRenderer {
         String vertexSource = """
                 #version 330 core
                 layout(location = 0) in vec3 aPosition;
+                layout(location = 1) in vec3 aNormal;
                 uniform mat4 uMvp;
+                out vec3 vNormal;
                 void main() {
+                    // The model is rotated by -90 degrees around Y in the MVP.
+                    vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
                     gl_Position = uMvp * vec4(aPosition, 1.0);
                 }
                 """;
         String fragmentSource = """
                 #version 330 core
                 uniform vec4 uColor;
+                in vec3 vNormal;
                 out vec4 fragColor;
                 void main() {
-                    fragColor = uColor;
+                    vec3 normal = normalize(vNormal);
+                    vec3 lightDir = normalize(vec3(-0.4, 0.8, 0.3));
+                    float diffuse = max(dot(normal, lightDir), 0.0);
+                    float lighting = 0.48 + 0.52 * diffuse;
+                    fragColor = vec4(uColor.rgb * lighting, uColor.a);
                 }
                 """;
         int vertex = compileShader(GL_VERTEX_SHADER, vertexSource);
@@ -205,7 +217,7 @@ public final class VoxyLayerRenderer {
         program = linked;
         mvpLocation = glGetUniformLocation(program, "uMvp");
         colorLocation = glGetUniformLocation(program, "uColor");
-        LOGGER.info("Sky Traffic Voxy depth-tested layer initialized");
+        LOGGER.info("Sky Traffic Voxy depth-tested lit layer initialized");
     }
 
     private static int compileShader(int type, String source) {
@@ -220,9 +232,8 @@ public final class VoxyLayerRenderer {
         return shader;
     }
 
-    private static GpuMesh mesh(TrafficAssets.ShipModel model, boolean farLod) {
-        String key = model.id() + (farLod ? ":far" : ":near");
-        return MESHES.computeIfAbsent(key, ignored -> upload(farLod ? model.lodFar() : model.cubes()));
+    private static GpuMesh mesh(TrafficAssets.ShipModel model) {
+        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.cubes()));
     }
 
     private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
@@ -231,12 +242,12 @@ public final class VoxyLayerRenderer {
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(vertices, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(vertices, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(vertices, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(vertices, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(vertices, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(vertices, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
+            if (faces.contains("west")) face(vertices, -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
+            if (faces.contains("east")) face(vertices, 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
+            if (faces.contains("down")) face(vertices, 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
+            if (faces.contains("up")) face(vertices, 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
+            if (faces.contains("north")) face(vertices, 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
+            if (faces.contains("south")) face(vertices, 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
 
         float[] data = vertices.toArray();
@@ -245,33 +256,40 @@ public final class VoxyLayerRenderer {
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
         glBufferData(GL_ARRAY_BUFFER, data, GL_STATIC_DRAW);
+        int stride = 6 * Float.BYTES;
         glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, false, 3 * Float.BYTES, 0L);
+        glVertexAttribPointer(0, 3, GL_FLOAT, false, stride, 0L);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, false, stride, 3L * Float.BYTES);
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        return new GpuMesh(vao, vbo, data.length / 3);
+        return new GpuMesh(vao, vbo, data.length / 6);
     }
 
     private static void face(FloatBuilder out,
+                             float nx, float ny, float nz,
                              float ax, float ay, float az,
                              float bx, float by, float bz,
                              float cx, float cy, float cz,
                              float dx, float dy, float dz) {
-        out.add(ax,ay,az); out.add(bx,by,bz); out.add(cx,cy,cz);
-        out.add(ax,ay,az); out.add(cx,cy,cz); out.add(dx,dy,dz);
+        out.add(ax,ay,az,nx,ny,nz); out.add(bx,by,bz,nx,ny,nz); out.add(cx,cy,cz,nx,ny,nz);
+        out.add(ax,ay,az,nx,ny,nz); out.add(cx,cy,cz,nx,ny,nz); out.add(dx,dy,dz,nx,ny,nz);
     }
 
     private record GpuMesh(int vao, int vbo, int vertexCount) { }
 
     private static final class FloatBuilder {
-        private float[] values = new float[4096];
+        private float[] values = new float[8192];
         private int size;
 
-        void add(float x, float y, float z) {
-            ensure(3);
+        void add(float x, float y, float z, float nx, float ny, float nz) {
+            ensure(6);
             values[size++] = x;
             values[size++] = y;
             values[size++] = z;
+            values[size++] = nx;
+            values[size++] = ny;
+            values[size++] = nz;
         }
 
         private void ensure(int count) {
