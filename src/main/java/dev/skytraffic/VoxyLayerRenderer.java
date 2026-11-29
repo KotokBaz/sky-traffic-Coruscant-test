@@ -825,7 +825,9 @@ public final class VoxyLayerRenderer {
                     // occlude traffic in their own depth convention.
                     if (uHasSourceDepth != 0) {
                         float sourceDepth = texture(uSourceDepth, uv).r;
+                        if (uDestinationDepthCompare == 513 && vDestinationDepth >= sourceDepth) discard;
                         if (uDestinationDepthCompare == 515 && vDestinationDepth > sourceDepth + 0.000002) discard;
+                        if (uDestinationDepthCompare == 516 && vDestinationDepth <= sourceDepth) discard;
                         if (uDestinationDepthCompare == 518 && vDestinationDepth < sourceDepth - 0.000002) discard;
                     }
 
