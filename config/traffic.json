@@ -1,0 +1,14 @@
+{
+  "speedBlocksPerTick": 3.2,
+  "models": [
+    { "id": "ship_example1", "file": "models/ship_example1.json", "weight": 1 },
+    { "id": "ship_example2", "file": "models/ship_example2.json", "weight": 1 }
+  ],
+  "lanes": [
+    {
+      "id": "sky_1", "layer": "upper",
+      "from": [757, 340, -2128], "to": [757, 340, 1629],
+      "marginBlocks": 50, "spacing": 73, "seed": 101, "phase": 0
+    }
+  ]
+}
