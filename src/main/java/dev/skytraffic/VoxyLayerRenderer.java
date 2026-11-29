@@ -446,12 +446,6 @@ public final class VoxyLayerRenderer {
         float scaleY = farLod ? (float) model.sizeY() / maxY : 1.0F;
         float scaleZ = farLod ? (float) model.sizeZ() / maxZ : 1.0F;
         for (TrafficAssets.ModelCube cube : cubes) {
-            Identifier textureId;
-            try {
-                textureId = Identifier.parse(cube.texture());
-            } catch (RuntimeException invalidTexture) {
-                textureId = Identifier.parse("minecraft:block/white_concrete");
-            }
             FloatBuilder target = isTranslucentTexture(cube.texture()) ? translucent : opaque;
             float x0 = cube.x0() * scaleX, y0 = cube.y0() * scaleY, z0 = cube.z0() * scaleZ;
             float x1 = cube.x1() * scaleX, y1 = cube.y1() * scaleY, z1 = cube.z1() * scaleZ;
