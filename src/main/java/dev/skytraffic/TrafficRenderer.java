@@ -25,7 +25,6 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Renders client-side traffic entities using cached model geometry. */
 public final class TrafficRenderer {
     private static final double MAX_RENDER_DISTANCE = 640.0;
-    private static final double FAR_LOD_DISTANCE_SQ = 280.0 * 280.0;
     private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
@@ -89,9 +88,7 @@ public final class TrafficRenderer {
             if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
 
             TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
-            boolean farLod = distanceSq > FAR_LOD_DISTANCE_SQ
-                    && model.id().equals("ship_01") && !model.lodFar().isEmpty();
-            ResolvedGeometry geometry = resolveGeometry(model, farLod);
+            ResolvedGeometry geometry = resolveGeometry(model);
 
             poses.pushPose();
             poses.translate(dx, dy, dz);
@@ -112,12 +109,10 @@ public final class TrafficRenderer {
 
     static List<TrafficSim.Ship> frameShips() { return frameShips; }
 
-    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model, boolean farLod) {
-        String key = model.id() + (farLod ? ":far" : ":near");
-        return GEOMETRY_CACHE.computeIfAbsent(key, ignored -> {
-            List<TrafficAssets.ModelCube> source = farLod ? model.lodFar() : model.cubes();
+    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
+        return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
             Minecraft minecraft = Minecraft.getInstance();
-            List<ResolvedCube> cubes = source.stream().map(cube -> {
+            List<ResolvedCube> cubes = model.cubes().stream().map(cube -> {
                 Identifier textureId = Identifier.parse("minecraft:block/white_concrete");
                 TextureAtlasSprite sprite = minecraft.getAtlasManager()
                         .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
