@@ -199,36 +199,51 @@ public final class TrafficRenderer {
             TrafficAssets.ModelCube cube = resolved.cube();
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
-            float u0 = sprite.getU0(), u1 = sprite.getU1();
-            float v0 = sprite.getV0(), v1 = sprite.getV1();
-
             if (cube.faces().contains("west")) {
-                quad(buffer, pose, resolved.faceSprites().get("west"), packedLight, alpha, -1, 0, 0,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("west");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
             if (cube.faces().contains("east")) {
-                quad(buffer, pose, resolved.faceSprites().get("east"), packedLight, alpha, 1, 0, 0,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("east");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, 1, 0, 0,
                         x1,y0,z1, u0,v1, x1,y0,z0, u1,v1,
                         x1,y1,z0, u1,v0, x1,y1,z1, u0,v0);
             }
             if (cube.faces().contains("down")) {
-                quad(buffer, pose, resolved.faceSprites().get("down"), packedLight, alpha, 0, -1, 0,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("down");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, 0, -1, 0,
                         x0,y0,z1, u0,v1, x0,y0,z0, u0,v0,
                         x1,y0,z0, u1,v0, x1,y0,z1, u1,v1);
             }
             if (cube.faces().contains("up")) {
-                quad(buffer, pose, resolved.faceSprites().get("up"), packedLight, alpha, 0, 1, 0,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("up");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, 0, 1, 0,
                         x0,y1,z0, u0,v1, x0,y1,z1, u0,v0,
                         x1,y1,z1, u1,v0, x1,y1,z0, u1,v1);
             }
             if (cube.faces().contains("north")) {
-                quad(buffer, pose, resolved.faceSprites().get("north"), packedLight, alpha, 0, 0, -1,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("north");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, -1,
                         x1,y0,z0, u0,v1, x0,y0,z0, u1,v1,
                         x0,y1,z0, u1,v0, x1,y1,z0, u0,v0);
             }
             if (cube.faces().contains("south")) {
-                quad(buffer, pose, resolved.faceSprites().get("south"), packedLight, alpha, 0, 0, 1,
+                TextureAtlasSprite sprite = resolved.faceSprites().get("south");
+                float u0 = sprite.getU0(), u1 = sprite.getU1();
+                float v0 = sprite.getV0(), v1 = sprite.getV1();
+                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, 1,
                         x0,y0,z1, u0,v1, x1,y0,z1, u1,v1,
                         x1,y1,z1, u1,v0, x0,y1,z1, u0,v0);
             }
