@@ -41,6 +41,7 @@ public final class VoxyLayerRenderer {
     private static int viewportOriginLocation;
     private static int viewportSizeLocation;
     private static int depthCompareLocation;
+    private static int farClipModeLocation;
     private static int atlasSamplerLocation;
     private static int depthSampler;
     private static boolean failed;
@@ -83,7 +84,9 @@ public final class VoxyLayerRenderer {
             }
             int sceneDepthTexture = readSceneDepthTexture(voxySystem, sourceDepthTexture);
             if (sceneDepthTexture == 0) return;
-            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ, depthCompare, sceneDepthTexture);
+            int farClipMode = readFarClipMode(voxySystem, depthCompare);
+            draw(assets, ships, projection, modelView, cameraX, cameraY, cameraZ,
+                    depthCompare, farClipMode, sceneDepthTexture);
             lastSuccessfulRenderNanos = System.nanoTime();
         } catch (Throwable error) {
             failed = true;
@@ -125,6 +128,33 @@ public final class VoxyLayerRenderer {
 
 
     /**
+     * 0 = conventional depth (far clip at +w), 1 = reverse-Z with -1..1 clip
+     * space (far clip at -w), 2 = reverse-Z with 0..1 clip space (far at 0).
+     */
+    private static int readFarClipMode(Object voxySystem, int depthCompare) {
+        try {
+            Object properties = field(voxySystem, "properties");
+            boolean reverseZ = invokeBoolean(properties, "isReverseZ");
+            boolean zeroToOne = invokeBoolean(properties, "isZero2One");
+            return reverseZ ? (zeroToOne ? 2 : 1) : 0;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            // The depth comparison function is a reliable reverse-Z fallback.
+            return depthCompare == GL_GEQUAL ? 1 : 0;
+        }
+    }
+
+    private static boolean invokeBoolean(Object owner, String methodName) throws ReflectiveOperationException {
+        Method method;
+        try {
+            method = owner.getClass().getMethod(methodName);
+        } catch (NoSuchMethodException ignored) {
+            method = owner.getClass().getDeclaredMethod(methodName);
+            method.setAccessible(true);
+        }
+        return (Boolean) method.invoke(owner);
+    }
+
+    /**
      * Voxy may composite its colour without copying its depth into Minecraft's
      * destination framebuffer (notably with Iris shader packs). Read the depth
      * attachment owned by Voxy's active pipeline so both Voxy terrain and
@@ -152,7 +182,7 @@ public final class VoxyLayerRenderer {
     private static void draw(TrafficAssets assets, List<TrafficSim.Ship> ships,
                              Matrix4f projection, Matrix4f modelView,
                              double cameraX, double cameraY, double cameraZ,
-                             int depthCompare, int sceneDepthTexture) {
+                             int depthCompare, int farClipMode, int sceneDepthTexture) {
         ensureProgram();
 
         int oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
@@ -195,6 +225,7 @@ public final class VoxyLayerRenderer {
             glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
             glUniform2f(viewportSizeLocation, oldViewport[2], oldViewport[3]);
             glUniform1i(depthCompareLocation, depthCompare);
+            glUniform1i(farClipModeLocation, farClipMode);
             glUniform1i(atlasSamplerLocation, 1);
             int atlasTexture = blockAtlasTextureId();
             if (atlasTexture == 0) throw new IllegalStateException("Could not resolve Minecraft block atlas texture");
@@ -267,13 +298,27 @@ public final class VoxyLayerRenderer {
                 layout(location = 1) in vec3 aNormal;
                 layout(location = 2) in vec2 aUv;
                 uniform mat4 uMvp;
+                uniform int uFarClipMode;
                 out vec3 vNormal;
                 out vec2 vUv;
                 void main() {
                     // The model is rotated by -90 degrees around Y in the MVP.
                     vNormal = normalize(vec3(-aNormal.z, aNormal.y, aNormal.x));
                     vUv = aUv;
-                    gl_Position = uMvp * vec4(aPosition, 1.0);
+                    vec4 clipPosition = uMvp * vec4(aPosition, 1.0);
+                    // Voxy's projection far plane can be shorter than the traffic
+                    // range (especially with Iris dynamic far-plane settings).
+                    // Clamp only the far side: x/y and the original depth mapping
+                    // stay intact, so Voxy's scene-depth occlusion remains valid.
+                    float epsilon = max(abs(clipPosition.w) * 0.000001, 0.0000001);
+                    if (uFarClipMode == 0) {
+                        clipPosition.z = min(clipPosition.z, clipPosition.w - epsilon);
+                    } else if (uFarClipMode == 1) {
+                        clipPosition.z = max(clipPosition.z, -clipPosition.w + epsilon);
+                    } else {
+                        clipPosition.z = max(clipPosition.z, epsilon);
+                    }
+                    gl_Position = clipPosition;
                 }
                 """;
         String fragmentSource = """
@@ -325,6 +370,7 @@ public final class VoxyLayerRenderer {
         viewportOriginLocation = glGetUniformLocation(program, "uViewportOrigin");
         viewportSizeLocation = glGetUniformLocation(program, "uViewportSize");
         depthCompareLocation = glGetUniformLocation(program, "uDepthCompare");
+        farClipModeLocation = glGetUniformLocation(program, "uFarClipMode");
         atlasSamplerLocation = glGetUniformLocation(program, "uBlockAtlas");
         depthSampler = glGenSamplers();
         glSamplerParameteri(depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
