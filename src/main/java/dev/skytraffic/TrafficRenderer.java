@@ -166,10 +166,9 @@ public final class TrafficRenderer {
                 return new ResolvedCube(cube, Map.copyOf(faceSprites));
             }).toList();
             Identifier atlasTexture = resolved.getFirst().faceSprites().values().iterator().next().atlasLocation();
-            List<ResolvedCube> opaque = resolved.stream()
-                    .filter(cube -> !isTranslucentTexture(cube.cube().texture())).toList();
-            List<ResolvedCube> translucent = resolved.stream()
-                    .filter(cube -> isTranslucentTexture(cube.cube().texture())).toList();
+            // Keep every ship surface opaque so other ships cannot show through it.
+            List<ResolvedCube> opaque = resolved;
+            List<ResolvedCube> translucent = List.of();
             return new ResolvedGeometry(opaque, translucent,
                     RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
         });
