@@ -78,7 +78,7 @@ def load_blocks(root):
                 idx = (w >> ((i % per) * bits)) & mask
             name, props = ents[idx]
             if name.endswith('air'): continue
-            blocks[(reg['X'] * 16 + (i & 15), reg['Y'] * 16 + (i >> 8), reg['Z'] * 16 + ((i >> 4) & 15))] = (name.split(':')[-1], props)
+            blocks[(reg['X'] * 16 + (i & 15), reg['Y'] * 16 + (i >> 8), reg['Z'] * 16 + ((i >> 4) & 15))] = (name.split(':')[-1], props, name if ':' in name else 'minecraft:' + name)
     return blocks
 
 # ---------- геометрия блоков ----------
@@ -136,14 +136,15 @@ def tex_of(name):
 def build(blocks):
     mn = [min(k[a] for k in blocks) for a in range(3)]
     mx = [max(k[a] for k in blocks) for a in range(3)]
-    full = {k: v[0] for k, v in blocks.items() if is_full(*v)}
+    full = {k: v for k, v in blocks.items() if is_full(v[0], v[1])}
     cubes = []
     # 1) частичные блоки (плиты, ступени, стены) по одному
-    for k, (name, props) in blocks.items():
+    for k, (name, props, block_id) in blocks.items():
         if k in full: continue
         for b in boxes_for(name, props):
             cubes.append({'from': [k[0] + b[0], k[1] + b[1], k[2] + b[2]],
-                          'to': [k[0] + b[3], k[1] + b[4], k[2] + b[5]], 'name': name})
+                          'to': [k[0] + b[3], k[1] + b[4], k[2] + b[5]],
+                          'name': name, 'block': block_id, 'properties': props})
     # 2) полные блоки: жадное объединение в параллелепипеды по материалу
     seen = set()
     for k in sorted(full, key=lambda c: (c[1], c[2], c[0])):
@@ -163,7 +164,8 @@ def build(blocks):
         for xx in range(x, x1 + 1):
             for yy in range(y, y1 + 1):
                 for zz in range(z, z1 + 1): seen.add((xx, yy, zz))
-        cubes.append({'from': [x, y, z], 'to': [x1 + 1, y1 + 1, z1 + 1], 'name': m})
+        cubes.append({'from': [x, y, z], 'to': [x1 + 1, y1 + 1, z1 + 1],
+                      'name': m[0], 'block': m[2], 'properties': m[1]})
     # 2b) общее слияние: одинаковые по сечению и материалу кубы, касающиеся гранью
     cubes = merge_touching(cubes)
     # 3) скрытые грани и атрибуты
@@ -177,7 +179,7 @@ def build(blocks):
                 cell = [0, 0, 0]; cell[axis] = pos; cell[a] = u; cell[b] = v
                 n = full.get(tuple(cell))
                 if n is None: return False
-                if any(t in c['name'] for t in TRANSLUCENT) and n != c['name']: return False
+                if any(t in c['name'] for t in TRANSLUCENT) and n[0] != c['name']: return False
         return True
     FN = [('west', 0, -1), ('east', 0, 1), ('down', 1, -1), ('up', 1, 1), ('north', 2, -1), ('south', 2, 1)]
     out = []
@@ -186,7 +188,9 @@ def build(blocks):
         if not faces: continue
         e = {'from': [round(v - mn[i], 4) for i, v in enumerate(c['from'])],
              'to': [round(v - mn[i], 4) for i, v in enumerate(c['to'])],
-             'tex': tex_of(c['name']), 'faces': faces}
+             'tex': tex_of(c['name']), 'faces': faces,
+             'block': c.get('block', 'minecraft:' + c['name']),
+             'properties': c.get('properties', {})}
         if any(t in c['name'] for t in TRANSLUCENT): e['translucent'] = True
         if any(t in c['name'] for t in EMISSIVE): e['emissive'] = True
         out.append(e)
@@ -201,7 +205,8 @@ def merge_touching(cubes):
             o = [i for i in range(3) if i != ax]
             groups = collections.defaultdict(list)
             for c in cubes:
-                key = (c['name'], tuple(round(c['from'][i], 4) for i in o), tuple(round(c['to'][i], 4) for i in o))
+                key = (c.get('block', c['name']), json.dumps(c.get('properties', {}), sort_keys=True),
+                       tuple(round(c['from'][i], 4) for i in o), tuple(round(c['to'][i], 4) for i in o))
                 groups[key].append(c)
             res = []
             for g in groups.values():
