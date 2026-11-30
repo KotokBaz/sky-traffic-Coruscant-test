@@ -23,26 +23,11 @@ jobs:
   fabric-build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: true
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Import seven Axiom ship models
-        run: python tools/import_seven_ships.py
-      - name: Commit generated ship assets and release version
-        if: github.event_name != 'pull_request'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/main/resources/models/ship_*.json src/main/resources/traffic.json config/traffic.json gradle.properties
-          if ! git diff --cached --quiet; then
-            git commit -m "Import seven ship models and prepare 0.1.22 [skip ci]"
-            git push
-          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
