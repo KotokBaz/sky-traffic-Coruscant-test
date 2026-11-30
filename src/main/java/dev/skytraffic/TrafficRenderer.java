@@ -113,7 +113,7 @@ public final class TrafficRenderer {
             poses.pushPose();
             poses.translate(dx, dy, dz);
             // Convert the source model's detected horizontal length axis to route +Z.
-            poses.rotateDegrees(Axis.YP, "x".equals(model.lengthAxis()) ? -90.0F : 0.0F);
+            poses.rotateDegrees(Axis.YP, (float) model.rotationDegrees());
             float scale = (float) ship.scale();
             poses.scale(scale, scale, scale);
             poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
@@ -170,7 +170,7 @@ public final class TrafficRenderer {
         return snapshot;
     }
 
-    private static TrafficModelBaker.Geometry resolveGeometry(TrafficAssets.ShipModel model) {
+    static TrafficModelBaker.Geometry resolveGeometry(TrafficAssets.ShipModel model) {
         return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> TrafficModelBaker.bake(model));
     }
 
