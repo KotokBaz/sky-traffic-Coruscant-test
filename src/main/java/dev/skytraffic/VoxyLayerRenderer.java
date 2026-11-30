@@ -1,5 +1,8 @@
 package dev.skytraffic;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.util.LightCoordsUtil;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -456,6 +459,62 @@ public final class VoxyLayerRenderer {
         }
     }
 
+
+    /**
+     * Draws traffic into Iris' shadow pass through Minecraft's render pipeline.
+     * Iris supplies the shadow model-view and has already installed its shadow projection.
+     */
+    public static void renderShadow(Matrix4f shadowModelView,
+                                    double cameraX, double cameraY, double cameraZ, float tickDelta) {
+        TrafficAssets assets = TrafficRenderer.assets();
+        List<TrafficSim.Ship> ships = TrafficRenderer.frameShips(tickDelta);
+        if (assets == null || ships.isEmpty()) return;
+
+        try {
+            PoseStack poses = new PoseStack();
+            poses.mulPoseMatrix(new Matrix4f(shadowModelView));
+            var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+
+            for (TrafficSim.Ship ship : ships) {
+                if (ship.scale() <= 0.001) continue;
+                double dx = ship.x() - cameraX;
+                double dy = ship.y() - cameraY;
+                double dz = ship.z() - cameraZ;
+                double distanceSq = dx * dx + dy * dy + dz * dz;
+                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
+
+                TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
+                TrafficModelBaker.Geometry geometry = TrafficRenderer.resolveGeometry(model);
+                if (geometry.solid().isEmpty() && geometry.cutout().isEmpty()) continue;
+
+                float[] light = TrafficRenderer.skyAndBlockLight(
+                        Minecraft.getInstance().level, ship.x(), ship.y(), ship.z());
+                int packedLight = LightCoordsUtil.pack(
+                        Math.round(light[0] * 15.0F), Math.round(light[1] * 15.0F));
+
+                poses.pushPose();
+                poses.translate(dx, dy, dz);
+                poses.rotateDegrees(Axis.YP, (float) model.rotationDegrees());
+                float scale = (float) ship.scale();
+                poses.scale(scale, scale, scale);
+                poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
+
+                if (!geometry.solid().isEmpty()) {
+                    TrafficModelBaker.emit(geometry.solid(), poses.last(),
+                            buffers.getBuffer(geometry.solidType()), packedLight);
+                }
+                if (!geometry.cutout().isEmpty()) {
+                    TrafficModelBaker.emit(geometry.cutout(), poses.last(),
+                            buffers.getBuffer(geometry.cutoutType()), packedLight);
+                }
+                poses.popPose();
+            }
+
+            buffers.endBatch();
+        } catch (Throwable error) {
+            LOGGER.error("Sky Traffic: Iris shadow render pass failed; normal traffic rendering remains enabled", error);
+        }
+    }
 
     /**
      * Draws opaque traffic geometry into Iris' active shadow depth target.
