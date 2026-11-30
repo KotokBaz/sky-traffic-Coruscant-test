@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.lwjgl.opengl.GL11C.*;
+import static org.lwjgl.opengl.GL12C.*;
 import static org.lwjgl.opengl.GL13C.*;
 import static org.lwjgl.opengl.GL14C.*;
 import static org.lwjgl.opengl.GL15C.*;
