@@ -108,7 +108,7 @@ public final class TrafficRenderer {
             if (distanceSq > MAX_RENDER_DISTANCE * MAX_RENDER_DISTANCE) continue;
 
             TrafficAssets.ShipModel model = current.models().get(ship.modelIndex());
-            ResolvedGeometry geometry = resolveGeometry(model);
+            TrafficModelBaker.Geometry geometry = resolveGeometry(model);
 
             poses.pushPose();
             poses.translate(dx, dy, dz);
