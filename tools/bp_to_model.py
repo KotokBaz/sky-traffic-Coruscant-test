@@ -235,10 +235,20 @@ def main(src, dst):
         {'block': block_id, 'properties': json.loads(properties), 'count': count}
         for (block_id, properties), count in sorted(inventory.items())
     ]
+    # Keep every original block instance and its full state. The client now asks
+    # Minecraft's own model baker for the real geometry and face sprites.
+    block_instances = [
+        {
+            'at': [round(k[i] - mn[i], 4) for i in range(3)],
+            'block': block_id,
+            'properties': props,
+        }
+        for k, (_, props, block_id) in sorted(blocks.items())
+    ]
     model = {
         'format': 'skytraffic-model-1', 'source': src.split('/')[-1],
         'size': size, 'lengthAxis': 'xyz'[axis], 'blockCount': len(blocks),
-        'blockInventory': block_inventory, 'cubes': cubes,
+        'blockInventory': block_inventory, 'blockInstances': block_instances, 'cubes': cubes,
     }
     json.dump(model, open(dst, 'w'), separators=(',', ':'))
     faces = sum(len(c['faces']) for c in cubes)
