@@ -227,7 +227,7 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("west");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, -1, 0, 0,
                         x0,y0,z0, u0,v1, x0,y0,z1, u1,v1,
                         x0,y1,z1, u1,v0, x0,y1,z0, u0,v0);
             }
@@ -235,7 +235,7 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("east");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, 1, 0, 0,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, 1, 0, 0,
                         x1,y0,z1, u0,v1, x1,y0,z0, u1,v1,
                         x1,y1,z0, u1,v0, x1,y1,z1, u0,v0);
             }
@@ -243,7 +243,7 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("down");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, 0, -1, 0,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, 0, -1, 0,
                         x0,y0,z1, u0,v1, x0,y0,z0, u0,v0,
                         x1,y0,z0, u1,v0, x1,y0,z1, u1,v1);
             }
@@ -251,7 +251,7 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("up");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 1, 0,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, 0, 1, 0,
                         x0,y1,z0, u0,v1, x0,y1,z1, u0,v0,
                         x1,y1,z1, u1,v0, x1,y1,z0, u1,v1);
             }
@@ -259,7 +259,7 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("north");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, -1,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, 0, 0, -1,
                         x1,y0,z0, u0,v1, x0,y0,z0, u1,v1,
                         x0,y1,z0, u1,v0, x1,y1,z0, u0,v0);
             }
@@ -267,11 +267,51 @@ public final class TrafficRenderer {
                 TextureAtlasSprite sprite = resolved.faceSprites().get("south");
                 float u0 = sprite.getU0(), u1 = sprite.getU1();
                 float v0 = sprite.getV0(), v1 = sprite.getV1();
-                quad(buffer, pose, sprite, packedLight, alpha, 0, 0, 1,
+                tiledQuad(buffer, pose, sprite, packedLight, alpha, 0, 0, 1,
                         x0,y0,z1, u0,v1, x1,y0,z1, u1,v1,
                         x1,y1,z1, u1,v0, x0,y1,z1, u0,v0);
             }
         }
+    }
+
+    /**
+     * Greedy model compression combines adjacent equal blocks into long cuboids.
+     * Split each visible face back into block-sized UV tiles so the atlas sprite
+     * repeats once per source block instead of stretching across the whole cuboid.
+     */
+    private static void tiledQuad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite,
+                                  int packedLight, int alpha, float nx, float ny, float nz,
+                                  float ax, float ay, float az, float au, float av,
+                                  float bx, float by, float bz, float bu, float bv,
+                                  float cx, float cy, float cz, float cu, float cv,
+                                  float dx, float dy, float dz, float du, float dv) {
+        int uSteps = Math.max(1, (int) Math.ceil(Math.sqrt(
+                (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az)) - 1.0e-5));
+        int vSteps = Math.max(1, (int) Math.ceil(Math.sqrt(
+                (dx - ax) * (dx - ax) + (dy - ay) * (dy - ay) + (dz - az) * (dz - az)) - 1.0e-5));
+        float u0 = sprite.getU0(), u1 = sprite.getU1();
+        float v0 = sprite.getV0(), v1 = sprite.getV1();
+        for (int u = 0; u < uSteps; u++) {
+            float ua = u / (float) uSteps, ub = (u + 1) / (float) uSteps;
+            for (int v = 0; v < vSteps; v++) {
+                float va = v / (float) vSteps, vb = (v + 1) / (float) vSteps;
+                float[] p0 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ua, va);
+                float[] p1 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ub, va);
+                float[] p2 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ub, vb);
+                float[] p3 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ua, vb);
+                quad(buffer, pose, sprite, packedLight, alpha, nx, ny, nz,
+                        p0[0],p0[1],p0[2],u0,v1, p1[0],p1[1],p1[2],u1,v1,
+                        p2[0],p2[1],p2[2],u1,v0, p3[0],p3[1],p3[2],u0,v0);
+            }
+        }
+    }
+
+    private static float[] bilerp(float ax, float ay, float az, float bx, float by, float bz,
+                                  float cx, float cy, float cz, float dx, float dy, float dz,
+                                  float u, float v) {
+        float abx = ax + (bx - ax) * u, aby = ay + (by - ay) * u, abz = az + (bz - az) * u;
+        float dcx = dx + (cx - dx) * u, dcy = dy + (cy - dy) * u, dcz = dz + (cz - dz) * u;
+        return new float[] {abx + (dcx - abx) * v, aby + (dcy - aby) * v, abz + (dcz - abz) * v};
     }
 
     private static void quad(VertexConsumer buffer, PoseStack.Pose pose, TextureAtlasSprite sprite, int packedLight, int alpha,
