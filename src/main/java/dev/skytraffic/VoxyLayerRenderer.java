@@ -251,6 +251,8 @@ public final class VoxyLayerRenderer {
         boolean oldDepthMask = glGetBoolean(GL_DEPTH_WRITEMASK);
         boolean depthWasEnabled = glIsEnabled(GL_DEPTH_TEST);
         boolean cullWasEnabled = glIsEnabled(GL_CULL_FACE);
+        int oldCullFaceMode = glGetInteger(GL_CULL_FACE_MODE);
+        int oldFrontFace = glGetInteger(GL_FRONT_FACE);
         boolean blendWasEnabled = glIsEnabled(GL_BLEND);
         int oldBlendSrcRgb = glGetInteger(GL_BLEND_SRC_RGB);
         int oldBlendDstRgb = glGetInteger(GL_BLEND_DST_RGB);
@@ -283,19 +285,25 @@ public final class VoxyLayerRenderer {
             // through vanillaProjection. Hardware depth must use that same mapping;
             // the Voxy-projection depth is checked separately in the fragment shader.
             glDisable(GL_SCISSOR_TEST);
-            glEnable(GL_DEPTH_TEST);
-            glDepthFunc(destinationDepthCompare);
-            glDepthMask(true);
+            // Ships here are beyond the vanilla far plane, so their depth in the
+            // destination buffer's (vanillaProjection) convention saturates at 1.0 and
+            // can never pass a hardware test against it. Occlusion by terrain is done in
+            // the fragment shader against Voxy's own depth (correct for all distances);
+            // back faces are culled and ships are drawn far-to-near instead.
+            glDisable(GL_DEPTH_TEST);
+            glDepthMask(false);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, sceneDepthTexture);
             glBindSampler(0, depthSampler);
-            glDisable(GL_CULL_FACE);
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
             glDisable(GL_BLEND);
             glUseProgram(program);
             glUniform4f(colorLocation, SHIP_COLOR[0], SHIP_COLOR[1], SHIP_COLOR[2], SHIP_COLOR[3]);
             glUniform1i(sceneDepthLocation, 0);
             glUniform1i(sourceDepthLocation, 2);
-            glUniform1i(sourceDepthEnabledLocation, sourceDepthTexture == 0 ? 0 : 1);
+            glUniform1i(sourceDepthEnabledLocation, 0); // vanilla-projection depth saturates beyond its far plane
             glUniform1i(destinationDepthCompareLocation, destinationDepthCompare);
             glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
             glUniform2f(viewportSizeLocation, oldViewport[2], oldViewport[3]);
@@ -350,10 +358,7 @@ public final class VoxyLayerRenderer {
             statNearest = commands.isEmpty() ? -1.0 : nearest;
             statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
-            // Use vanilla-projected fragment depth for the destination buffer.
             glDisable(GL_BLEND);
-            glDepthFunc(destinationDepthCompare);
-            glDepthMask(true);
             glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
             glUniform1i(depthClipModeLocation, farClipMode);
             for (DrawCommand command : commands) {
@@ -381,6 +386,8 @@ public final class VoxyLayerRenderer {
             glDepthFunc(oldDepthFunc);
             glBlendFuncSeparate(oldBlendSrcRgb, oldBlendDstRgb, oldBlendSrcAlpha, oldBlendDstAlpha);
             glDepthMask(oldDepthMask);
+            glCullFace(oldCullFaceMode);
+            glFrontFace(oldFrontFace);
             if (depthWasEnabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
             if (cullWasEnabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
             if (blendWasEnabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
