@@ -36,14 +36,26 @@ public final class TrafficDiagnostics {
             write("Game directory: " + FabricLoader.getInstance().getGameDir());
             for (TrafficAssets.ShipModel model : assets.models()) {
                 Map<String, Integer> inventory = new HashMap<>();
+                if (!model.inventory().isEmpty()) {
+                    for (TrafficAssets.ModelBlock block : model.inventory()) {
+                        inventory.put(block.blockId() + " | state=" + block.properties(), block.count());
+                    }
+                } else {
+                    for (TrafficAssets.ModelCube cube : model.cubes()) {
+                        String key = cube.blockId() + " | state=" + cube.properties();
+                        inventory.merge(key, 1, Integer::sum);
+                    }
+                }
+                Map<String, String> textures = new HashMap<>();
                 for (TrafficAssets.ModelCube cube : model.cubes()) {
-                    String key = cube.blockId() + " | state=" + cube.properties() + " | texture=" + cube.texture();
-                    inventory.merge(key, 1, Integer::sum);
+                    textures.put(cube.blockId() + " | state=" + cube.properties(), cube.texture());
                 }
                 write("MODEL " + model.id() + " source=" + model.resource()
+                        + " sourceBlocks=" + inventory.values().stream().mapToInt(Integer::intValue).sum()
                         + " cubes=" + model.cubes().size() + " uniqueBlockStates=" + inventory.size());
                 inventory.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
-                        write("BLOCK " + model.id() + " count=" + entry.getValue() + " " + entry.getKey()));
+                        write("BLOCK " + model.id() + " count=" + entry.getValue() + " " + entry.getKey()
+                                + " guessedTexture=" + textures.getOrDefault(entry.getKey(), "NO_VISIBLE_CUBE")));
             }
             write("End of source block inventory; texture resolution details follow.");
         } catch (IOException error) {
