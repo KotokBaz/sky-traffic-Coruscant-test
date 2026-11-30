@@ -43,11 +43,13 @@ public final class TrafficAssets {
                 }
                 JsonArray size = requiredArray(model, "size");
                 List<ModelCube> cubes = readCubes(requiredArray(model, "cubes"));
+                List<ModelBlock> inventory = model.has("blockInventory")
+                        ? readInventory(requiredArray(model, "blockInventory")) : List.of();
                 double sizeX = size.get(0).getAsDouble();
                 double sizeY = size.get(1).getAsDouble();
                 double sizeZ = size.get(2).getAsDouble();
                 String lengthAxis = model.get("lengthAxis").getAsString();
-                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes));
+                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes, inventory));
             }
 
             double[] weights = new double[models.size()];
@@ -95,6 +97,16 @@ public final class TrafficAssets {
         return List.copyOf(result);
     }
 
+    private static List<ModelBlock> readInventory(JsonArray array) {
+        List<ModelBlock> result = new ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            JsonObject block = element.getAsJsonObject();
+            result.add(new ModelBlock(block.get("block").getAsString(),
+                    block.get("properties").toString(), block.get("count").getAsInt()));
+        }
+        return List.copyOf(result);
+    }
+
     private static JsonObject readObject(String path) throws IOException {
         try (InputStream stream = TrafficAssets.class.getClassLoader().getResourceAsStream(path)) {
             if (stream == null) throw new IOException("Missing mod resource: " + path);
@@ -121,10 +133,14 @@ public final class TrafficAssets {
     public record ModelCube(float x0, float y0, float z0, float x1, float y1, float z1,
                             String texture, Set<String> faces, String blockId, String properties) { }
 
+    public record ModelBlock(String blockId, String properties, int count) { }
+
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
-                            double sizeZ, String lengthAxis, List<ModelCube> cubes) {
+                            double sizeZ, String lengthAxis, List<ModelCube> cubes,
+                            List<ModelBlock> inventory) {
         public ShipModel {
             cubes = List.copyOf(cubes);
+            inventory = List.copyOf(inventory);
         }
     }
 }
