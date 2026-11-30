@@ -45,11 +45,13 @@ public final class TrafficAssets {
                 List<ModelCube> cubes = readCubes(requiredArray(model, "cubes"));
                 List<ModelBlock> inventory = model.has("blockInventory")
                         ? readInventory(requiredArray(model, "blockInventory")) : List.of();
+                List<ModelBlockInstance> blockInstances = model.has("blockInstances")
+                        ? readBlockInstances(requiredArray(model, "blockInstances")) : List.of();
                 double sizeX = size.get(0).getAsDouble();
                 double sizeY = size.get(1).getAsDouble();
                 double sizeZ = size.get(2).getAsDouble();
                 String lengthAxis = model.get("lengthAxis").getAsString();
-                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes, inventory));
+                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes, inventory, blockInstances));
             }
 
             double[] weights = new double[models.size()];
@@ -97,6 +99,18 @@ public final class TrafficAssets {
         return List.copyOf(result);
     }
 
+    private static List<ModelBlockInstance> readBlockInstances(JsonArray array) {
+        List<ModelBlockInstance> result = new ArrayList<>(array.size());
+        for (JsonElement element : array) {
+            JsonObject block = element.getAsJsonObject();
+            JsonArray at = requiredArray(block, "at");
+            result.add(new ModelBlockInstance(
+                    at.get(0).getAsFloat(), at.get(1).getAsFloat(), at.get(2).getAsFloat(),
+                    block.get("block").getAsString(), block.get("properties").toString()));
+        }
+        return List.copyOf(result);
+    }
+
     private static List<ModelBlock> readInventory(JsonArray array) {
         List<ModelBlock> result = new ArrayList<>(array.size());
         for (JsonElement element : array) {
@@ -135,12 +149,15 @@ public final class TrafficAssets {
 
     public record ModelBlock(String blockId, String properties, int count) { }
 
+    public record ModelBlockInstance(float x, float y, float z, String blockId, String properties) { }
+
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
                             double sizeZ, String lengthAxis, List<ModelCube> cubes,
-                            List<ModelBlock> inventory) {
+                            List<ModelBlock> inventory, List<ModelBlockInstance> blockInstances) {
         public ShipModel {
             cubes = List.copyOf(cubes);
             inventory = List.copyOf(inventory);
+            blockInstances = List.copyOf(blockInstances);
         }
     }
 }
