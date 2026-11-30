@@ -1015,10 +1015,10 @@ public final class VoxyLayerRenderer {
     }
 
     private static GpuMesh mesh(TrafficAssets.ShipModel model) {
-        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.cubes()));
+        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.id(), model.cubes()));
     }
 
-    private static GpuMesh upload(List<TrafficAssets.ModelCube> cubes) {
+    private static GpuMesh upload(String modelId, List<TrafficAssets.ModelCube> cubes) {
         // Traffic ships must occlude one another. Treat model glass blocks as
         // opaque geometry in this pass instead of blending the entire cube.
         FloatBuilder opaque = new FloatBuilder();
@@ -1028,19 +1028,23 @@ public final class VoxyLayerRenderer {
             float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
             float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
             Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(target, spriteForFace(minecraft, cube.texture(), "west"), -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(target, spriteForFace(minecraft, cube.texture(), "east"), 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(target, spriteForFace(minecraft, cube.texture(), "down"), 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(target, spriteForFace(minecraft, cube.texture(), "up"), 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(target, spriteForFace(minecraft, cube.texture(), "north"), 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(target, spriteForFace(minecraft, cube.texture(), "south"), 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
+            if (faces.contains("west")) face(target, spriteForFace(minecraft, modelId, cube, "west"), -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
+            if (faces.contains("east")) face(target, spriteForFace(minecraft, modelId, cube, "east"), 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
+            if (faces.contains("down")) face(target, spriteForFace(minecraft, modelId, cube, "down"), 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
+            if (faces.contains("up")) face(target, spriteForFace(minecraft, modelId, cube, "up"), 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
+            if (faces.contains("north")) face(target, spriteForFace(minecraft, modelId, cube, "north"), 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
+            if (faces.contains("south")) face(target, spriteForFace(minecraft, modelId, cube, "south"), 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
         }
         return new GpuMesh(uploadPart(opaque), new MeshPart(0, 0, 0));
     }
 
-    private static TextureAtlasSprite spriteForFace(Minecraft minecraft, String texture, String face) {
-        Identifier textureId = TrafficRenderer.faceTextureId(texture, face);
-        return minecraft.getAtlasManager().get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
+    private static TextureAtlasSprite spriteForFace(Minecraft minecraft, String modelId,
+                                                       TrafficAssets.ModelCube cube, String face) {
+        Identifier textureId = TrafficRenderer.faceTextureId(cube.texture(), face);
+        TextureAtlasSprite sprite = minecraft.getAtlasManager().get(
+                new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
+        TrafficDiagnostics.texture(modelId, cube, face, textureId, sprite);
+        return sprite;
     }
 
     private static boolean isTranslucentTexture(String texture) {
