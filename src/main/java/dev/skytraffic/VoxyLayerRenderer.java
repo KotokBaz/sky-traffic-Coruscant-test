@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.DynamicGpuData;
@@ -542,7 +543,7 @@ public final class VoxyLayerRenderer {
                 MeshData built = builder.build();
                 if (built == null) return null;
                 try (built) {
-                    MeshData.DrawState drawState = built.drawState();
+                    var drawState = built.drawState();
                     GpuBuffer vertexBuffer = RenderSystem.getDevice().createBuffer(
                             () -> "Sky Traffic shadow vertices " + key,
                             GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
@@ -588,7 +589,7 @@ public final class VoxyLayerRenderer {
     private record GpuBufferSliceHolder(com.mojang.renderpearl.api.buffers.GpuBufferSlice slice) { }
 
     private record ShadowMesh(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, int indexCount,
-                              IndexType indexType, com.mojang.blaze3d.PrimitiveTopology primitiveTopology,
+                              IndexType indexType, PrimitiveTopology primitiveTopology,
                               RenderType renderType) { }
 
     /**
