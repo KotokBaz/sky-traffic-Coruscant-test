@@ -77,13 +77,7 @@ public final class TrafficDiagnostics {
     }
 
     private static String spriteName(TextureAtlasSprite sprite) {
-        try {
-            Object contents = sprite.getClass().getMethod("contents").invoke(sprite);
-            Object name = contents.getClass().getMethod("name").invoke(contents);
-            return String.valueOf(name);
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            return "unavailable:" + sprite.getClass().getSimpleName();
-        }
+        return sprite.contents().name().toString();
     }
 
     private static void write(String line) {
