@@ -227,10 +227,18 @@ def main(src, dst):
     blocks = load_blocks(root)
     cubes, size, mn = build(blocks)
     axis = max(range(3), key=lambda i: size[i] if i != 1 else -1)
+    inventory = collections.Counter(
+        (block_id, json.dumps(props, sort_keys=True))
+        for _, props, block_id in blocks.values()
+    )
+    block_inventory = [
+        {'block': block_id, 'properties': json.loads(properties), 'count': count}
+        for (block_id, properties), count in sorted(inventory.items())
+    ]
     model = {
         'format': 'skytraffic-model-1', 'source': src.split('/')[-1],
         'size': size, 'lengthAxis': 'xyz'[axis], 'blockCount': len(blocks),
-        'cubes': cubes,
+        'blockInventory': block_inventory, 'cubes': cubes,
     }
     json.dump(model, open(dst, 'w'), separators=(',', ':'))
     faces = sum(len(c['faces']) for c in cubes)
