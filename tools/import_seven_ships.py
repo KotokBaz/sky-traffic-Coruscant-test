@@ -17,7 +17,7 @@ RESOURCE_MODELS = ROOT / "src" / "main" / "resources" / "models"
 RESOURCE_CONFIG = ROOT / "src" / "main" / "resources" / "traffic.json"
 LOCAL_CONFIG = ROOT / "config" / "traffic.json"
 RAW_BASE = "https://raw.githubusercontent.com/KotokBaz/sky-traffic-Coruscant-test/main/"
-RELEASE_VERSION = "0.1.28"
+RELEASE_VERSION = "0.1.29"
 
 
 def download_blueprint(index: int, target: Path) -> None:
@@ -54,6 +54,14 @@ def main() -> None:
             cwd=ROOT,
         )
         model = json.loads(output.read_text(encoding="utf-8"))
+        # These two craft have a wider wingspan than fuselage length. Their
+        # forward axis is Z, so the bounding-box longest-axis heuristic would
+        # incorrectly turn them broadside to the traffic lane.
+        if index in {4, 5}:
+            model["rotationDegrees"] = 0.0
+        else:
+            model["rotationDegrees"] = -90.0 if model.get("lengthAxis") == "x" else 0.0
+        output.write_text(json.dumps(model, separators=(",", ":")), encoding="utf-8")
         if model.get("format") != "skytraffic-model-1" or not model.get("cubes"):
             raise RuntimeError(f"Converted model {index} is empty or has an unsupported format")
         definitions.append({
@@ -71,7 +79,7 @@ def main() -> None:
     if not match:
         raise RuntimeError("mod_version is missing from gradle.properties")
     current = match.group(1).strip()
-    if current not in {"0.1.27", RELEASE_VERSION}:
+    if current not in {"0.1.28", RELEASE_VERSION}:
         raise RuntimeError(f"Unexpected mod_version {current}; refusing to overwrite a newer release")
     if current != RELEASE_VERSION:
         content = re.sub(r"(?m)^mod_version=.+$", f"mod_version={RELEASE_VERSION}", content)
