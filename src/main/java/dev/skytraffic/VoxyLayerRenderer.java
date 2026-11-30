@@ -1100,10 +1100,37 @@ public final class VoxyLayerRenderer {
                              float bx, float by, float bz,
                              float cx, float cy, float cz,
                              float dx, float dy, float dz) {
+        // Match the near renderer: one complete atlas sprite per source block tile.
+        int uSteps = Math.max(1, (int) Math.ceil(Math.sqrt(
+                (bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az)) - 1.0e-5));
+        int vSteps = Math.max(1, (int) Math.ceil(Math.sqrt(
+                (dx - ax) * (dx - ax) + (dy - ay) * (dy - ay) + (dz - az) * (dz - az)) - 1.0e-5));
         float u0 = sprite.getU0(), u1 = sprite.getU1();
         float v0 = sprite.getV0(), v1 = sprite.getV1();
-        out.add(ax,ay,az,nx,ny,nz,u0,v1); out.add(bx,by,bz,nx,ny,nz,u1,v1); out.add(cx,cy,cz,nx,ny,nz,u1,v0);
-        out.add(ax,ay,az,nx,ny,nz,u0,v1); out.add(cx,cy,cz,nx,ny,nz,u1,v0); out.add(dx,dy,dz,nx,ny,nz,u0,v0);
+        for (int u = 0; u < uSteps; u++) {
+            float ua = u / (float) uSteps, ub = (u + 1) / (float) uSteps;
+            for (int v = 0; v < vSteps; v++) {
+                float va = v / (float) vSteps, vb = (v + 1) / (float) vSteps;
+                float[] p0 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ua, va);
+                float[] p1 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ub, va);
+                float[] p2 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ub, vb);
+                float[] p3 = bilerp(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, ua, vb);
+                out.add(p0[0],p0[1],p0[2],nx,ny,nz,u0,v1);
+                out.add(p1[0],p1[1],p1[2],nx,ny,nz,u1,v1);
+                out.add(p2[0],p2[1],p2[2],nx,ny,nz,u1,v0);
+                out.add(p0[0],p0[1],p0[2],nx,ny,nz,u0,v1);
+                out.add(p2[0],p2[1],p2[2],nx,ny,nz,u1,v0);
+                out.add(p3[0],p3[1],p3[2],nx,ny,nz,u0,v0);
+            }
+        }
+    }
+
+    private static float[] bilerp(float ax, float ay, float az, float bx, float by, float bz,
+                                  float cx, float cy, float cz, float dx, float dy, float dz,
+                                  float u, float v) {
+        float abx = ax + (bx - ax) * u, aby = ay + (by - ay) * u, abz = az + (bz - az) * u;
+        float dcx = dx + (cx - dx) * u, dcy = dy + (cy - dy) * u, dcz = dz + (cz - dz) * u;
+        return new float[] {abx + (dcx - abx) * v, aby + (dcy - aby) * v, abz + (dcz - abz) * v};
     }
 
     private static int blockAtlasTextureId() {
