@@ -51,7 +51,11 @@ public final class TrafficAssets {
                 double sizeY = size.get(1).getAsDouble();
                 double sizeZ = size.get(2).getAsDouble();
                 String lengthAxis = model.get("lengthAxis").getAsString();
-                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis, cubes, inventory, blockInstances));
+                double rotationDegrees = model.has("rotationDegrees")
+                        ? model.get("rotationDegrees").getAsDouble()
+                        : ("x".equals(lengthAxis) ? -90.0 : 0.0);
+                models.add(new ShipModel(id, resource, sizeX, sizeY, sizeZ, lengthAxis,
+                        rotationDegrees, cubes, inventory, blockInstances));
             }
 
             double[] weights = new double[models.size()];
@@ -89,11 +93,12 @@ public final class TrafficAssets {
             JsonArray to = requiredArray(cube, "to");
             Set<String> faces = requiredArray(cube, "faces").asList().stream()
                     .map(JsonElement::getAsString).collect(Collectors.toUnmodifiableSet());
+            String blockId = cube.has("block") ? cube.get("block").getAsString() : "unknown";
+            if ("minecraft:light".equals(blockId)) continue;
             result.add(new ModelCube(
                     from.get(0).getAsFloat(), from.get(1).getAsFloat(), from.get(2).getAsFloat(),
                     to.get(0).getAsFloat(), to.get(1).getAsFloat(), to.get(2).getAsFloat(),
-                    cube.get("tex").getAsString(), faces,
-                    cube.has("block") ? cube.get("block").getAsString() : "unknown",
+                    cube.get("tex").getAsString(), faces, blockId,
                     cube.has("properties") ? cube.get("properties").toString() : "{}"));
         }
         return List.copyOf(result);
@@ -103,6 +108,7 @@ public final class TrafficAssets {
         List<ModelBlockInstance> result = new ArrayList<>(array.size());
         for (JsonElement element : array) {
             JsonObject block = element.getAsJsonObject();
+            if ("minecraft:light".equals(block.get("block").getAsString())) continue;
             JsonArray at = requiredArray(block, "at");
             result.add(new ModelBlockInstance(
                     at.get(0).getAsFloat(), at.get(1).getAsFloat(), at.get(2).getAsFloat(),
@@ -115,6 +121,7 @@ public final class TrafficAssets {
         List<ModelBlock> result = new ArrayList<>(array.size());
         for (JsonElement element : array) {
             JsonObject block = element.getAsJsonObject();
+            if ("minecraft:light".equals(block.get("block").getAsString())) continue;
             result.add(new ModelBlock(block.get("block").getAsString(),
                     block.get("properties").toString(), block.get("count").getAsInt()));
         }
@@ -152,7 +159,7 @@ public final class TrafficAssets {
     public record ModelBlockInstance(float x, float y, float z, String blockId, String properties) { }
 
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
-                            double sizeZ, String lengthAxis, List<ModelCube> cubes,
+                            double sizeZ, String lengthAxis, double rotationDegrees, List<ModelCube> cubes,
                             List<ModelBlock> inventory, List<ModelBlockInstance> blockInstances) {
         public ShipModel {
             cubes = List.copyOf(cubes);
