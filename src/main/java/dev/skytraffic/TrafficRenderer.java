@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class TrafficRenderer {
     // Vanilla only owns the near field; the optional Voxy pass owns the distant field.
     private static final double MAX_RENDER_DISTANCE = 384.0;
-    private static final Map<String, ResolvedGeometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, TrafficModelBaker.Geometry> GEOMETRY_CACHE = new ConcurrentHashMap<>();
     private static TrafficAssets assets;
     private static ClientLevel boundLevel;
     private static TrafficEntityManager entityManager;
@@ -77,7 +77,8 @@ public final class TrafficRenderer {
         ensureEntityManager(level, context.levelState().gameTime);
         entityManager.tick(context.levelState().gameTime);
 
-        List<TrafficSim.Ship> ships = frameShips(context.levelState().worldPartialTicks);
+        double renderPartialTick = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        List<TrafficSim.Ship> ships = frameShips(renderPartialTick);
 
         Vec3 camera = context.levelState().cameraRenderState.pos;
         double cameraX = camera.x;
@@ -119,15 +120,20 @@ public final class TrafficRenderer {
 
             float[] light = skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
             int packedLight = LightCoordsUtil.pack(Math.round(light[0] * 15.0F), Math.round(light[1] * 15.0F));
-            if (!geometry.opaqueCubes().isEmpty()) {
+            if (!geometry.solid().isEmpty()) {
                 context.submitNodeCollector().submitCustomGeometry(
-                        poses, geometry.opaqueRenderType(),
-                        (pose, buffer) -> emitModel(geometry.opaqueCubes(), pose, buffer, packedLight, 255));
+                        poses, geometry.solidType(),
+                        (pose, buffer) -> TrafficModelBaker.emit(geometry.solid(), pose, buffer, packedLight));
             }
-            if (!geometry.translucentCubes().isEmpty()) {
+            if (!geometry.cutout().isEmpty()) {
                 context.submitNodeCollector().submitCustomGeometry(
-                        poses, geometry.translucentRenderType(),
-                        (pose, buffer) -> emitModel(geometry.translucentCubes(), pose, buffer, packedLight, 112));
+                        poses, geometry.cutoutType(),
+                        (pose, buffer) -> TrafficModelBaker.emit(geometry.cutout(), pose, buffer, packedLight));
+            }
+            if (!geometry.translucent().isEmpty()) {
+                context.submitNodeCollector().submitCustomGeometry(
+                        poses, geometry.translucentType(),
+                        (pose, buffer) -> TrafficModelBaker.emit(geometry.translucent(), pose, buffer, packedLight));
             }
             poses.popPose();
         }
@@ -160,31 +166,12 @@ public final class TrafficRenderer {
         entityManager.tick(level.getGameTime());
         List<TrafficSim.Ship> snapshot = entityManager.snapshot(partialTick);
         frameShips = snapshot;
-        TrafficDiagnostics.frameSnapshot(partialTick, snapshot);
+        TrafficDiagnostics.frameSnapshot(level.getGameTime(), partialTick, snapshot);
         return snapshot;
     }
 
-    private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
-        return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
-            Minecraft minecraft = Minecraft.getInstance();
-            List<ResolvedCube> resolved = model.cubes().stream().map(cube -> {
-                Map<String, TextureAtlasSprite> faceSprites = new HashMap<>();
-                for (String face : cube.faces()) {
-                    Identifier textureId = faceTextureId(cube.texture(), face);
-                    TextureAtlasSprite sprite = minecraft.getAtlasManager()
-                            .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
-                    TrafficDiagnostics.texture(model.id(), cube, face, textureId, sprite);
-                    faceSprites.put(face, sprite);
-                }
-                return new ResolvedCube(cube, Map.copyOf(faceSprites));
-            }).toList();
-            Identifier atlasTexture = resolved.getFirst().faceSprites().values().iterator().next().atlasLocation();
-            // Keep every ship surface opaque so other ships cannot show through it.
-            List<ResolvedCube> opaque = resolved;
-            List<ResolvedCube> translucent = List.of();
-            return new ResolvedGeometry(opaque, translucent,
-                    RenderTypes.entitySolid(atlasTexture), RenderTypes.entityTranslucent(atlasTexture));
-        });
+    private static TrafficModelBaker.Geometry resolveGeometry(TrafficAssets.ShipModel model) {
+        return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> TrafficModelBaker.bake(model));
     }
 
     /**
