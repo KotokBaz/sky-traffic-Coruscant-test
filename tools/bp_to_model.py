@@ -127,10 +127,11 @@ EMISSIVE = ('sea_lantern', 'glowstone', 'shroomlight', 'froglight', 'lantern')
 WOODS = ('oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry',
          'pale_oak', 'bamboo', 'crimson', 'warped')
 
-def tex_of(name):
+def tex_of(name, block_id=None):
+    namespace = block_id.split(':', 1)[0] if block_id and ':' in block_id else 'minecraft'
     b = base_material(name)
     if b in WOODS: b += '_planks'   # warped_slab -> warped_planks
-    return 'minecraft:block/' + b
+    return namespace + ':block/' + b
 
 # ---------- сборка кубов ----------
 def build(blocks):
@@ -188,7 +189,7 @@ def build(blocks):
         if not faces: continue
         e = {'from': [round(v - mn[i], 4) for i, v in enumerate(c['from'])],
              'to': [round(v - mn[i], 4) for i, v in enumerate(c['to'])],
-             'tex': tex_of(c['name']), 'faces': faces,
+             'tex': tex_of(c['name'], c.get('block')), 'faces': faces,
              'block': c.get('block', 'minecraft:' + c['name']),
              'properties': c.get('properties', {})}
         if any(t in c['name'] for t in TRANSLUCENT): e['translucent'] = True
