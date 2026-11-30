@@ -21,7 +21,11 @@ import java.util.Set;
 public final class TrafficDiagnostics {
     private static BufferedWriter writer;
     private static final Set<String> textureEntries = new HashSet<>();
+    private static final Set<String> bakedStateEntries = new HashSet<>();
     private static long lastFrameLogNanos;
+    private static double lastRenderTime = Double.NaN;
+    private static double lastX, lastY, lastZ;
+    private static long lastCycle = Long.MIN_VALUE;
 
     private TrafficDiagnostics() { }
 
@@ -76,16 +80,47 @@ public final class TrafficDiagnostics {
                 + " requested=" + requested + " atlasSprite=" + actual);
     }
 
-    public static synchronized void frameSnapshot(double partialTick, List<TrafficSim.Ship> ships) {
+    public static synchronized void bakedState(String modelId, String blockId, String properties, int quadCount,
+                                               Set<String> sprites) {
+        if (writer == null) return;
+        String key = modelId + "|" + blockId + "|" + properties;
+        if (!bakedStateEntries.add(key)) return;
+        write("BAKED_STATE model=" + modelId + " block=" + blockId + " state=" + properties
+                + " quads=" + quadCount + " sprites=" + String.join(",", sprites));
+    }
+
+    public static synchronized void frameSnapshot(long gameTime, double partialTick, List<TrafficSim.Ship> ships) {
         if (writer == null) return;
         long now = System.nanoTime();
-        if (now - lastFrameLogNanos < 5_000_000_000L) return;
+        if (now - lastFrameLogNanos < 100_000_000L) return;
         lastFrameLogNanos = now;
-        String sample = ships.isEmpty() ? "none" : ships.getFirst().index() + ":"
-                + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
-                ships.getFirst().x(), ships.getFirst().y(), ships.getFirst().z());
-        write("FRAME partialTick=" + String.format(java.util.Locale.ROOT, "%.4f", partialTick)
-                + " ships=" + ships.size() + " firstShip=" + sample);
+        if (ships.isEmpty()) {
+            write("FRAME gameTime=" + gameTime + " partialTick="
+                    + String.format(java.util.Locale.ROOT, "%.4f", partialTick) + " ships=0");
+            return;
+        }
+
+        TrafficSim.Ship first = ships.getFirst();
+        double renderTime = gameTime + partialTick;
+        String delta = "initial";
+        if (!Double.isNaN(lastRenderTime) && first.cycle() == lastCycle) {
+            delta = String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f",
+                    first.x() - lastX, first.y() - lastY, first.z() - lastZ);
+        } else if (lastCycle != Long.MIN_VALUE) {
+            delta = "cycle-change";
+        }
+        write("FRAME gameTime=" + gameTime
+                + " partialTick=" + String.format(java.util.Locale.ROOT, "%.4f", partialTick)
+                + " renderTime=" + String.format(java.util.Locale.ROOT, "%.4f", renderTime)
+                + " ships=" + ships.size() + " firstShip=" + first.index()
+                + " cycle=" + first.cycle()
+                + " pos=" + String.format(java.util.Locale.ROOT, "%.3f,%.3f,%.3f", first.x(), first.y(), first.z())
+                + " delta=" + delta);
+        lastRenderTime = renderTime;
+        lastX = first.x();
+        lastY = first.y();
+        lastZ = first.z();
+        lastCycle = first.cycle();
     }
 
     private static String spriteName(TextureAtlasSprite sprite) {
