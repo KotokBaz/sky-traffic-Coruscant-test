@@ -39,6 +39,16 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
+
+    private static RenderBuffers irisShadowBuffers;
+
+    private static MultiBufferSource.BufferSource irisShadowBufferSource() {
+        if (irisShadowBuffers == null) {
+            irisShadowBuffers = new RenderBuffers(Runtime.getRuntime().availableProcessors());
+        }
+        return irisShadowBuffers.bufferSource();
+    }
+
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     // The world is a 3759-block square (centre 957, -249), so the longest possible
     // horizontal view of a ship is its diagonal, about 5316 blocks. Keep margin for altitude.
@@ -475,7 +485,7 @@ public final class VoxyLayerRenderer {
             PoseStack poses = new PoseStack();
             poses.last().pose().set(shadowModelView);
             poses.last().normal().set(new Matrix3f(shadowModelView).invert().transpose());
-            var buffers = Minecraft.getInstance().levelRenderer.getRenderBuffers().bufferSource();
+            MultiBufferSource.BufferSource buffers = irisShadowBufferSource();
 
             for (TrafficSim.Ship ship : ships) {
                 if (ship.scale() <= 0.001) continue;
