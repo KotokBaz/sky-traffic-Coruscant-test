@@ -103,7 +103,8 @@ public final class VoxyLayerRenderer {
         maybeLogStats();
         if (viewport == null || voxySystem == null || System.nanoTime() < retryAfterNanos) return;
         TrafficAssets assets = TrafficRenderer.assets();
-        List<TrafficSim.Ship> ships = TrafficRenderer.frameShips();
+        double partialTick = Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        List<TrafficSim.Ship> ships = TrafficRenderer.frameShips(partialTick);
         if (!hookLogged) {
             hookLogged = true;
             LOGGER.info("Sky Traffic: Voxy renderOpaque hook reached; assetsLoaded={}, trafficShips={}",
