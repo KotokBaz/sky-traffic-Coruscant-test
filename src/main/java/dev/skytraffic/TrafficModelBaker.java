@@ -63,8 +63,15 @@ public final class TrafficModelBaker {
             BlockState state = statesByKey.get(key);
             if (state == null || state.isAir()) continue;
 
-            List<LocalQuad> localQuads = localCache.computeIfAbsent(key,
-                    ignored -> bakeState(minecraft, state));
+            List<LocalQuad> localQuads = localCache.computeIfAbsent(key, ignored -> {
+                List<LocalQuad> baked = bakeState(minecraft, state);
+                java.util.Set<String> sprites = baked.stream()
+                        .map(quad -> quad.sprite().contents().name().toString())
+                        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                TrafficDiagnostics.bakedState(model.id(), instance.blockId(), instance.properties(),
+                        baked.size(), sprites);
+                return baked;
+            });
             if (localQuads.isEmpty()) {
                 missingStates++;
                 continue;
