@@ -64,6 +64,10 @@ def main() -> None:
         output.write_text(json.dumps(model, separators=(",", ":")), encoding="utf-8")
         if model.get("format") != "skytraffic-model-1" or not model.get("cubes"):
             raise RuntimeError(f"Converted model {index} is empty or has an unsupported format")
+        if not model.get("blockInstances"):
+            raise RuntimeError(f"Converted model {index} has no source block instances")
+        if any(block.get("block") == "minecraft:light" for block in model.get("blockInstances", [])):
+            raise RuntimeError(f"Converted model {index} still contains a minecraft:light block")
         definitions.append({
             "id": f"ship_{index:02d}",
             "file": f"models/ship_{index:02d}.json",
