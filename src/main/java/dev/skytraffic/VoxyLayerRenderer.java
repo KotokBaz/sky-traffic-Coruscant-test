@@ -3,6 +3,7 @@ package dev.skytraffic;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.util.LightCoordsUtil;
+import org.joml.Matrix3f;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -472,8 +473,9 @@ public final class VoxyLayerRenderer {
 
         try {
             PoseStack poses = new PoseStack();
-            poses.mulPoseMatrix(new Matrix4f(shadowModelView));
-            var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+            poses.last().pose().set(shadowModelView);
+            poses.last().normal().set(new Matrix3f(shadowModelView).invert().transpose());
+            var buffers = Minecraft.getInstance().levelRenderer.getRenderBuffers().bufferSource();
 
             for (TrafficSim.Ship ship : ships) {
                 if (ship.scale() <= 0.001) continue;
