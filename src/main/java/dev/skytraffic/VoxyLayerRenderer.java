@@ -566,7 +566,12 @@ public final class VoxyLayerRenderer {
         try {
             glViewport(0, 0, width, height);
             glDisable(GL_SCISSOR_TEST);
-            glDisable(GL_STENCIL_TEST);
+            // Voxy marks pixels covered by vanilla terrain with stencil 0 and only draws LOD
+            // where stencil == 1. Ships must obey the same mask, otherwise they show through
+            // (and over) vanilla blocks once Voxy has reset depth there for the shader pack.
+            glEnable(GL_STENCIL_TEST);
+            glStencilFunc(GL_EQUAL, 1, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
             glDisable(GL_BLEND);
             glDisable(GL_CULL_FACE);
             glEnable(GL_DEPTH_TEST);
@@ -693,6 +698,7 @@ public final class VoxyLayerRenderer {
         int program, vao, arrayBuffer, depthFunc, drawFramebuffer, activeTexture, texture0, sampler0, texture1, sampler1;
         int blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha;
         boolean depthMask, depthTest, cull, blend, stencil, scissor;
+        int stencilFunc, stencilRef, stencilMaskValue, stencilFail, stencilZFail, stencilZPass;
         final int[] viewport = new int[4];
         final int[] scissorBox = new int[4];
         final boolean[] colorMask = new boolean[4];
@@ -709,6 +715,12 @@ public final class VoxyLayerRenderer {
             s.cull = glIsEnabled(GL_CULL_FACE);
             s.blend = glIsEnabled(GL_BLEND);
             s.stencil = glIsEnabled(GL_STENCIL_TEST);
+            s.stencilFunc = glGetInteger(GL_STENCIL_FUNC);
+            s.stencilRef = glGetInteger(GL_STENCIL_REF);
+            s.stencilMaskValue = glGetInteger(GL_STENCIL_VALUE_MASK);
+            s.stencilFail = glGetInteger(GL_STENCIL_FAIL);
+            s.stencilZFail = glGetInteger(GL_STENCIL_PASS_DEPTH_FAIL);
+            s.stencilZPass = glGetInteger(GL_STENCIL_PASS_DEPTH_PASS);
             s.scissor = glIsEnabled(GL_SCISSOR_TEST);
             s.blendSrcRgb = glGetInteger(GL_BLEND_SRC_RGB);
             s.blendDstRgb = glGetInteger(GL_BLEND_DST_RGB);
@@ -751,6 +763,8 @@ public final class VoxyLayerRenderer {
             if (depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
             if (cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
             if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+            glStencilFunc(stencilFunc, stencilRef, stencilMaskValue);
+            glStencilOp(stencilFail, stencilZFail, stencilZPass);
             if (stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
             glUseProgram(program);
             glBindVertexArray(vao);
