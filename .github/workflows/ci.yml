@@ -35,6 +35,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.8.0'
+      - name: Import ship blueprints with block-state metadata
+        run: python3 tools/import_seven_ships.py
       - name: Build Fabric mod
         run: gradle --no-daemon build
       - name: Upload mod jar
