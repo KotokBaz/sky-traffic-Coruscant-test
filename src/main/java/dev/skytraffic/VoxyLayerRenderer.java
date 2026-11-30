@@ -365,7 +365,7 @@ public final class VoxyLayerRenderer {
 
                 Matrix4f shipModelView = new Matrix4f(modelView)
                         .translate((float) dx, (float) dy, (float) dz)
-                        .rotateY("x".equals(model.lengthAxis()) ? (float) (-Math.PI / 2.0) : 0.0F)
+                        .rotateY((float) Math.toRadians(model.rotationDegrees()))
                         .scale((float) ship.scale())
                         .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
                 Matrix4f mvp = new Matrix4f(projection).mul(shipModelView);
@@ -504,7 +504,7 @@ public final class VoxyLayerRenderer {
                         Matrix4f mvp = new Matrix4f(projection)
                                 .mul(modelView)
                                 .translate((float) dx, (float) dy, (float) dz)
-                                .rotateY("x".equals(model.lengthAxis()) ? (float) (-Math.PI / 2.0) : 0.0F)
+                                .rotateY((float) Math.toRadians(model.rotationDegrees()))
                                 .scale((float) ship.scale())
                                 .translate((float) (-model.sizeX() / 2.0),
                                         (float) (-model.sizeY() / 2.0),
@@ -611,7 +611,7 @@ public final class VoxyLayerRenderer {
             Matrix4f mvp = new Matrix4f(projection)
                     .mul(modelView)
                     .translate((float) dx, (float) dy, (float) dz)
-                    .rotateY("x".equals(model.lengthAxis()) ? (float) (-Math.PI / 2.0) : 0.0F)
+                    .rotateY((float) Math.toRadians(model.rotationDegrees()))
                     .scale((float) ship.scale())
                     .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
             float[] light = TrafficRenderer.skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
@@ -1015,27 +1015,50 @@ public final class VoxyLayerRenderer {
     }
 
     private static GpuMesh mesh(TrafficAssets.ShipModel model) {
-        return MESHES.computeIfAbsent(model.id(), ignored -> upload(model.id(), model.cubes()));
+        return MESHES.computeIfAbsent(model.id(),
+                ignored -> upload(TrafficRenderer.resolveGeometry(model)));
     }
 
-    private static GpuMesh upload(String modelId, List<TrafficAssets.ModelCube> cubes) {
-        // Traffic ships must occlude one another. Treat model glass blocks as
-        // opaque geometry in this pass instead of blending the entire cube.
+    private static GpuMesh upload(TrafficModelBaker.Geometry geometry) {
+        // Keep the distant pass visually consistent with vanilla: it uploads the
+        // exact baked vertices and atlas UVs, not the converter's old guessed cubes.
+        // Cutout and translucent block geometry remains opaque in this pass, as before.
         FloatBuilder opaque = new FloatBuilder();
-        Minecraft minecraft = Minecraft.getInstance();
-        for (TrafficAssets.ModelCube cube : cubes) {
-            FloatBuilder target = opaque;
-            float x0 = cube.x0(), y0 = cube.y0(), z0 = cube.z0();
-            float x1 = cube.x1(), y1 = cube.y1(), z1 = cube.z1();
-            Set<String> faces = cube.faces();
-            if (faces.contains("west")) face(target, spriteForFace(minecraft, modelId, cube, "west"), -1,0,0, x0,y0,z0, x0,y0,z1, x0,y1,z1, x0,y1,z0);
-            if (faces.contains("east")) face(target, spriteForFace(minecraft, modelId, cube, "east"), 1,0,0, x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y1,z1);
-            if (faces.contains("down")) face(target, spriteForFace(minecraft, modelId, cube, "down"), 0,-1,0, x0,y0,z1, x0,y0,z0, x1,y0,z0, x1,y0,z1);
-            if (faces.contains("up")) face(target, spriteForFace(minecraft, modelId, cube, "up"), 0,1,0, x0,y1,z0, x0,y1,z1, x1,y1,z1, x1,y1,z0);
-            if (faces.contains("north")) face(target, spriteForFace(minecraft, modelId, cube, "north"), 0,0,-1, x1,y0,z0, x0,y0,z0, x0,y1,z0, x1,y1,z0);
-            if (faces.contains("south")) face(target, spriteForFace(minecraft, modelId, cube, "south"), 0,0,1, x0,y0,z1, x1,y0,z1, x1,y1,z1, x0,y1,z1);
-        }
+        appendBakedQuads(opaque, geometry.solid());
+        appendBakedQuads(opaque, geometry.cutout());
+        appendBakedQuads(opaque, geometry.translucent());
         return new GpuMesh(uploadPart(opaque), new MeshPart(0, 0, 0));
+    }
+
+    private static void appendBakedQuads(FloatBuilder out, List<TrafficModelBaker.Quad> quads) {
+        for (TrafficModelBaker.Quad quad : quads) {
+            TrafficModelBaker.Vertex[] v = quad.vertices();
+            if (v.length != 4) continue;
+            var direction = quad.direction();
+            float nx = direction == null ? 0.0F : direction.getStepX();
+            float ny = direction == null ? 1.0F : direction.getStepY();
+            float nz = direction == null ? 0.0F : direction.getStepZ();
+            if (direction == null) {
+                float ax = v[1].x() - v[0].x(), ay = v[1].y() - v[0].y(), az = v[1].z() - v[0].z();
+                float bx = v[2].x() - v[0].x(), by = v[2].y() - v[0].y(), bz = v[2].z() - v[0].z();
+                nx = ay * bz - az * by;
+                ny = az * bx - ax * bz;
+                nz = ax * by - ay * bx;
+                float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (length > 1.0e-6F) { nx /= length; ny /= length; nz /= length; }
+            }
+            addBakedVertex(out, v[0], nx, ny, nz);
+            addBakedVertex(out, v[1], nx, ny, nz);
+            addBakedVertex(out, v[2], nx, ny, nz);
+            addBakedVertex(out, v[0], nx, ny, nz);
+            addBakedVertex(out, v[2], nx, ny, nz);
+            addBakedVertex(out, v[3], nx, ny, nz);
+        }
+    }
+
+    private static void addBakedVertex(FloatBuilder out, TrafficModelBaker.Vertex vertex,
+                                       float nx, float ny, float nz) {
+        out.add(vertex.x(), vertex.y(), vertex.z(), nx, ny, nz, vertex.u(), vertex.v());
     }
 
     private static TextureAtlasSprite spriteForFace(Minecraft minecraft, String modelId,
