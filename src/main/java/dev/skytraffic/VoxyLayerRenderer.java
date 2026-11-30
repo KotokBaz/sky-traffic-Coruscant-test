@@ -1,13 +1,24 @@
 package dev.skytraffic;
 
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
-import net.minecraft.util.LightCoordsUtil;
-import org.joml.Matrix3f;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.IndexType;
 import com.mojang.renderpearl.backend.opengl.GlTexture;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderBuffers;
+import net.minecraft.client.renderer.DynamicGpuData;
+import net.minecraft.client.renderer.StagedVertexBuffer;
+import net.minecraft.client.renderer.rendertype.PreparedRenderType;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.util.LightCoordsUtil;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.LightLayer;
@@ -15,7 +26,6 @@ import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.sprite.SpriteId;
 import net.minecraft.resources.Identifier;
-import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
 import org.slf4j.Logger;
 
@@ -23,6 +33,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -42,14 +54,9 @@ import static org.lwjgl.opengl.GL33C.*;
 /** Optional Voxy bridge for drawing the same client-side traffic entities. */
 public final class VoxyLayerRenderer {
 
-    private static RenderBuffers irisShadowBuffers;
-
-    private static MultiBufferSource.BufferSource irisShadowBufferSource() {
-        if (irisShadowBuffers == null) {
-            irisShadowBuffers = new RenderBuffers(Runtime.getRuntime().availableProcessors());
-        }
-        return irisShadowBuffers.bufferSource();
-    }
+    private static final Map<String, ShadowMesh> IRIS_SHADOW_MESHES = new HashMap<>();
+    private static final Vector4f SHADOW_WHITE = new Vector4f(1.0F, 1.0F, 1.0F, 1.0F);
+    private static final Matrix4f SHADOW_IDENTITY = new Matrix4f();
 
     private static final Logger LOGGER = SkyTrafficClient.LOGGER;
     // The world is a 3759-block square (centre 957, -249), so the longest possible
@@ -474,8 +481,9 @@ public final class VoxyLayerRenderer {
 
 
     /**
-     * Draws traffic into Iris' shadow pass through Minecraft's render pipeline.
-     * Iris supplies the shadow model-view and has already installed its shadow projection.
+     * Draws traffic into Iris' shadow framebuffer using the same prepared render types
+     * as the main renderer. The callback runs after opaque terrain, with the shadow
+     * projection already active; per-ship transforms are supplied through DynamicTransforms.
      */
     public static void renderShadow(Matrix4f shadowModelView,
                                     double cameraX, double cameraY, double cameraZ, float tickDelta) {
@@ -484,51 +492,104 @@ public final class VoxyLayerRenderer {
         if (assets == null || ships.isEmpty()) return;
 
         try {
-            PoseStack poses = new PoseStack();
-            poses.last().pose().set(shadowModelView);
-            poses.last().normal().set(new Matrix3f(shadowModelView).invert().transpose());
-            MultiBufferSource.BufferSource buffers = irisShadowBufferSource();
+            RenderTarget target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+            try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                    () -> "Sky Traffic Iris shadows",
+                    target.getColorTextureView(), Optional.empty(),
+                    target.getDepthTextureView(), OptionalDouble.empty())) {
+                RenderSystem.bindDefaultUniforms(pass);
 
-            for (TrafficSim.Ship ship : ships) {
-                if (ship.scale() <= 0.001) continue;
-                double dx = ship.x() - cameraX;
-                double dy = ship.y() - cameraY;
-                double dz = ship.z() - cameraZ;
-                double distanceSq = dx * dx + dy * dy + dz * dz;
-                if (distanceSq > MAX_DISTANCE * MAX_DISTANCE) continue;
+                for (TrafficSim.Ship ship : ships) {
+                    if (ship.scale() <= 0.001) continue;
+                    double dx = ship.x() - cameraX;
+                    double dy = ship.y() - cameraY;
+                    double dz = ship.z() - cameraZ;
+                    if (dx * dx + dy * dy + dz * dz > MAX_DISTANCE * MAX_DISTANCE) continue;
 
-                TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
-                TrafficModelBaker.Geometry geometry = TrafficRenderer.resolveGeometry(model);
-                if (geometry.solid().isEmpty() && geometry.cutout().isEmpty()) continue;
+                    TrafficAssets.ShipModel model = assets.models().get(ship.modelIndex());
+                    TrafficModelBaker.Geometry geometry = TrafficRenderer.resolveGeometry(model);
 
-                float[] light = TrafficRenderer.skyAndBlockLight(
-                        Minecraft.getInstance().level, ship.x(), ship.y(), ship.z());
-                int packedLight = LightCoordsUtil.pack(
-                        Math.round(light[0] * 15.0F), Math.round(light[1] * 15.0F));
+                    Matrix4f transform = new Matrix4f(shadowModelView)
+                            .translate((float) dx, (float) dy, (float) dz)
+                            .rotateY((float) Math.toRadians(model.rotationDegrees()))
+                            .scale((float) ship.scale())
+                            .translate(-model.sizeX() / 2.0F, -model.sizeY() / 2.0F, -model.sizeZ() / 2.0F);
 
-                poses.pushPose();
-                poses.translate(dx, dy, dz);
-                poses.rotateDegrees(Axis.YP, (float) model.rotationDegrees());
-                float scale = (float) ship.scale();
-                poses.scale(scale, scale, scale);
-                poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
-
-                if (!geometry.solid().isEmpty()) {
-                    TrafficModelBaker.emit(geometry.solid(), poses.last(),
-                            buffers.getBuffer(geometry.solidType()), packedLight);
+                    if (!geometry.solid().isEmpty()) {
+                        ShadowMesh mesh = shadowMesh(model.id() + ":solid", geometry.solid(), geometry.solidType());
+                        drawShadowMesh(pass, mesh, transform);
+                    }
+                    if (!geometry.cutout().isEmpty()) {
+                        ShadowMesh mesh = shadowMesh(model.id() + ":cutout", geometry.cutout(), geometry.cutoutType());
+                        drawShadowMesh(pass, mesh, transform);
+                    }
                 }
-                if (!geometry.cutout().isEmpty()) {
-                    TrafficModelBaker.emit(geometry.cutout(), poses.last(),
-                            buffers.getBuffer(geometry.cutoutType()), packedLight);
-                }
-                poses.popPose();
             }
-
-            buffers.endBatch();
         } catch (Throwable error) {
             LOGGER.error("Sky Traffic: Iris shadow render pass failed; normal traffic rendering remains enabled", error);
         }
     }
+
+    private static ShadowMesh shadowMesh(String key, List<TrafficModelBaker.Quad> quads, RenderType renderType) {
+        return IRIS_SHADOW_MESHES.computeIfAbsent(key, ignored -> {
+            int vertexCount = quads.size() * 4;
+            int bytes = Math.max(256, Math.multiplyExact(vertexCount, renderType.format().getVertexSize()));
+            try (ByteBufferBuilder allocator = new ByteBufferBuilder(bytes)) {
+                BufferBuilder builder = new BufferBuilder(
+                        allocator, renderType.primitiveTopology(), renderType.format());
+                PoseStack identity = new PoseStack();
+                TrafficModelBaker.emit(quads, identity.last(), builder, LightCoordsUtil.pack(0, 15));
+                MeshData built = builder.build();
+                if (built == null) return null;
+                try (built) {
+                    MeshData.DrawState drawState = built.drawState();
+                    GpuBuffer vertexBuffer = RenderSystem.getDevice().createBuffer(
+                            () -> "Sky Traffic shadow vertices " + key,
+                            GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
+                            built.vertexBuffer());
+                    GpuBuffer indexBuffer;
+                    IndexType indexType;
+                    if (built.indexBuffer() != null) {
+                        indexBuffer = RenderSystem.getDevice().createBuffer(
+                                () -> "Sky Traffic shadow indices " + key,
+                                GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST,
+                                built.indexBuffer());
+                        indexType = drawState.indexType();
+                    } else {
+                        var sequential = RenderSystem.getSequentialBuffer(drawState.primitiveTopology());
+                        indexBuffer = sequential.getBuffer(drawState.indexCount());
+                        indexType = sequential.type();
+                    }
+                    return new ShadowMesh(vertexBuffer, indexBuffer, drawState.indexCount(),
+                            indexType, drawState.primitiveTopology(), renderType);
+                }
+            }
+        });
+    }
+
+    private static void drawShadowMesh(RenderPass pass, ShadowMesh mesh, Matrix4f transform) {
+        if (mesh == null || mesh.indexCount() <= 0) return;
+        PreparedRenderType prepared = mesh.renderType().prepare();
+        GpuBufferSliceHolder holder = writeShadowTransform(transform);
+        pass.setUniform("DynamicTransforms", holder.slice());
+        StagedVertexBuffer.ExecuteInfo info = new StagedVertexBuffer.ExecuteInfo(
+                mesh.vertexBuffer(), mesh.indexBuffer(), mesh.indexType(),
+                0, 0, mesh.indexCount(), mesh.primitiveTopology());
+        prepared.drawFromBuffer(info, pass);
+    }
+
+    private static GpuBufferSliceHolder writeShadowTransform(Matrix4f transform) {
+        var slices = RenderSystem.getDynamicUniforms().writeTransforms(new DynamicGpuData.Transform[] {
+                new DynamicGpuData.Transform(transform, SHADOW_WHITE, new Vector3f(), SHADOW_IDENTITY)
+        });
+        return new GpuBufferSliceHolder(slices[0]);
+    }
+
+    private record GpuBufferSliceHolder(com.mojang.renderpearl.api.buffers.GpuBufferSlice slice) { }
+
+    private record ShadowMesh(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, int indexCount,
+                              IndexType indexType, com.mojang.blaze3d.PrimitiveTopology primitiveTopology,
+                              RenderType renderType) { }
 
     /**
      * Draws opaque traffic geometry into Iris' active shadow depth target.
