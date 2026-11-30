@@ -982,11 +982,14 @@ public final class VoxyLayerRenderer {
             glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0,
                     GL_DEPTH_COMPONENT, GL_FLOAT, (ByteBuffer) null);
             int previousDrawFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shipDepthFramebuffer);
-            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shipDepthTexture, 0);
+            int previousReadFramebuffer = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+            glBindFramebuffer(GL_FRAMEBUFFER, shipDepthFramebuffer);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shipDepthTexture, 0);
             glDrawBuffer(GL_NONE);
-            int status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            glReadBuffer(GL_NONE);
+            int status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, previousReadFramebuffer);
             if (status != GL_FRAMEBUFFER_COMPLETE) {
                 throw new IllegalStateException("Sky Traffic private depth framebuffer is incomplete: 0x"
                         + Integer.toHexString(status));
