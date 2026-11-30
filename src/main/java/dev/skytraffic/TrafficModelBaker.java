@@ -46,6 +46,7 @@ public final class TrafficModelBaker {
         Map<String, BlockState> statesByKey = new HashMap<>();
         Map<BlockPosKey, BlockState> statesByPosition = new HashMap<>();
         for (TrafficAssets.ModelBlockInstance instance : model.blockInstances()) {
+            if ("minecraft:light".equals(instance.blockId())) continue;
             BlockState state = statesByKey.computeIfAbsent(
                     instance.blockId() + "|" + instance.properties(),
                     ignored -> resolveState(instance.blockId(), instance.properties()));
@@ -59,6 +60,7 @@ public final class TrafficModelBaker {
         int missingStates = 0;
 
         for (TrafficAssets.ModelBlockInstance instance : model.blockInstances()) {
+            if ("minecraft:light".equals(instance.blockId())) continue;
             String key = instance.blockId() + "|" + instance.properties();
             BlockState state = statesByKey.get(key);
             if (state == null || state.isAir()) continue;
@@ -81,7 +83,7 @@ public final class TrafficModelBaker {
             int by = (int) instance.y();
             int bz = (int) instance.z();
             for (LocalQuad local : localQuads) {
-                if (isOccluded(local, state, bx, by, bz, statesByPosition)) continue;
+                if (isOccluded(local, bx, by, bz, statesByPosition, minecraft.level)) continue;
                 Quad placed = local.offset(instance.x(), instance.y(), instance.z());
                 switch (local.layer()) {
                     case SOLID -> solid.add(placed);
@@ -171,14 +173,20 @@ public final class TrafficModelBaker {
         }
     }
 
-    private static boolean isOccluded(LocalQuad quad, BlockState state, int x, int y, int z,
-                                      Map<BlockPosKey, BlockState> positions) {
-        if (quad.direction() == null) return false;
+    private static boolean isOccluded(LocalQuad quad, int x, int y, int z,
+                                      Map<BlockPosKey, BlockState> positions,
+                                      net.minecraft.world.level.BlockGetter level) {
+        if (quad.direction() == null || level == null) return false;
         Direction direction = quad.direction();
-        BlockPosKey neighbourPos = new BlockPosKey(x + direction.getStepX(),
-                y + direction.getStepY(), z + direction.getStepZ());
-        BlockState neighbour = positions.get(neighbourPos);
-        if (neighbour == null || !neighbour.canOcclude()) return false;
+        int nx = x + direction.getStepX();
+        int ny = y + direction.getStepY();
+        int nz = z + direction.getStepZ();
+        BlockPosKey neighbourKey = new BlockPosKey(nx, ny, nz);
+        BlockState neighbour = positions.get(neighbourKey);
+        if (neighbour == null) return false;
+        // A stair/slab/fence may occlude only part of a face. Never discard the
+        // whole neighbouring quad unless the adjacent block fills its full cell.
+        if (!neighbour.isCollisionShapeFullBlock(level, new net.minecraft.core.BlockPos(nx, ny, nz))) return false;
 
         float plane = switch (direction.getAxisDirection()) {
             case POSITIVE -> 1.0F;
