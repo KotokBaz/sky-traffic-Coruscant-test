@@ -77,8 +77,7 @@ public final class TrafficRenderer {
         ensureEntityManager(level, context.levelState().gameTime);
         entityManager.tick(context.levelState().gameTime);
 
-        List<TrafficSim.Ship> ships = entityManager.snapshot(context.levelState().worldPartialTicks);
-        frameShips = ships;
+        List<TrafficSim.Ship> ships = frameShips(context.levelState().worldPartialTicks);
 
         Vec3 camera = context.levelState().cameraRenderState.pos;
         double cameraX = camera.x;
@@ -151,6 +150,19 @@ public final class TrafficRenderer {
     static TrafficAssets assets() { return assets; }
 
     static List<TrafficSim.Ship> frameShips() { return frameShips; }
+
+    /** Fresh interpolated snapshot for render hooks that run even when vanilla submit collection is skipped. */
+    public static List<TrafficSim.Ship> frameShips(double partialTick) {
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientLevel level = minecraft.level;
+        if (level == null || assets == null) return List.of();
+        ensureEntityManager(level, level.getGameTime());
+        entityManager.tick(level.getGameTime());
+        List<TrafficSim.Ship> snapshot = entityManager.snapshot(partialTick);
+        frameShips = snapshot;
+        TrafficDiagnostics.frameSnapshot(partialTick, snapshot);
+        return snapshot;
+    }
 
     private static ResolvedGeometry resolveGeometry(TrafficAssets.ShipModel model) {
         return GEOMETRY_CACHE.computeIfAbsent(model.id(), ignored -> {
