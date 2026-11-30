@@ -57,6 +57,13 @@ public final class VoxyLayerRenderer {
     private static int depthMvpLocation;
     private static int depthClipModeLocation;
     private static int atlasSamplerLocation;
+    private static int shipDepthLocation;
+    private static int useShipDepthLocation;
+    private static int depthPrepassLocation;
+    private static int shipDepthFramebuffer;
+    private static int shipDepthTexture;
+    private static int shipDepthWidth = -1;
+    private static int shipDepthHeight = -1;
     private static int depthSampler;
     private static volatile long retryAfterNanos;
     private static int consecutiveFailures;
@@ -265,6 +272,17 @@ public final class VoxyLayerRenderer {
         int oldSampler1;
         int oldTexture2;
         int oldSampler2;
+        int oldTexture3;
+        int oldSampler3;
+        int oldReadFramebuffer = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        double oldDepthClear = glGetDouble(GL_DEPTH_CLEAR_VALUE);
+        ByteBuffer oldColorMask;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            oldColorMask = stack.malloc(4);
+            glGetBooleanv(GL_COLOR_WRITEMASK, oldColorMask);
+            oldColorMask = ByteBuffer.allocate(4).put(oldColorMask.get(0)).put(oldColorMask.get(1))
+                    .put(oldColorMask.get(2)).put(oldColorMask.get(3));
+        }
         int[] oldViewport = new int[4];
         int[] oldScissorBox = new int[4];
         glGetIntegerv(GL_VIEWPORT, oldViewport);
@@ -279,6 +297,9 @@ public final class VoxyLayerRenderer {
         glActiveTexture(GL_TEXTURE2);
         oldTexture2 = glGetInteger(GL_TEXTURE_BINDING_2D);
         oldSampler2 = glGetIntegeri(GL_SAMPLER_BINDING, 2);
+        glActiveTexture(GL_TEXTURE3);
+        oldTexture3 = glGetInteger(GL_TEXTURE_BINDING_2D);
+        oldSampler3 = glGetIntegeri(GL_SAMPLER_BINDING, 3);
 
         try {
             // Voxy restores the destination framebuffer after writing its depth
@@ -310,6 +331,7 @@ public final class VoxyLayerRenderer {
             glUniform1i(depthCompareLocation, depthCompare);
             glUniform1i(farClipModeLocation, farClipMode);
             glUniform1i(atlasSamplerLocation, 1);
+            glUniform1i(shipDepthLocation, 3);
             int atlasTexture = blockAtlasTextureId();
             if (atlasTexture == 0) throw new IllegalStateException("Could not resolve Minecraft block atlas texture");
             glActiveTexture(GL_TEXTURE1);
@@ -319,6 +341,7 @@ public final class VoxyLayerRenderer {
             glBindTexture(GL_TEXTURE_2D, sourceDepthTexture);
             glBindSampler(2, depthSampler);
             glActiveTexture(GL_TEXTURE0);
+            int shipDepth = ensureShipDepthBuffer(oldViewport[2], oldViewport[3]);
 
             // Build commands directly from the immutable frame snapshot. Sorting
             // commands avoids allocating a second, sorted ship list every hook call.
@@ -358,15 +381,46 @@ public final class VoxyLayerRenderer {
             statNearest = commands.isEmpty() ? -1.0 : nearest;
             statFarthest = commands.isEmpty() ? -1.0 : farthest;
 
-            glDisable(GL_BLEND);
-            glUniform4f(colorLocation, 1.0F, 1.0F, 1.0F, 1.0F);
-            glUniform1i(depthClipModeLocation, farClipMode);
+            // First render a depth-only traffic layer into a private depth buffer.
+            // This gives opaque ships normal per-fragment self-occlusion without
+            // writing incompatible vanilla-projection depth into Minecraft's buffer.
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shipDepthFramebuffer);
+            glViewport(0, 0, oldViewport[2], oldViewport[3]);
+            glDrawBuffer(GL_NONE);
+            glColorMask(false, false, false, false);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(depthCompare);
+            glDepthMask(true);
+            glClearDepth(depthCompare == GL_GEQUAL ? 0.0 : 1.0);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glUniform1i(depthPrepassLocation, 1);
+            glUniform1i(useShipDepthLocation, 0);
+            glUniform2f(viewportOriginLocation, 0.0F, 0.0F);
             for (DrawCommand command : commands) {
                 drawPart(command.mvp(), command.depthMvp(), command.mesh().opaque());
             }
 
-            // All ship geometry is rendered opaque and writes depth. This prevents
-            // one ship's glass-like model blocks from revealing ships behind it.
+            // Then shade only the nearest ship surface at each pixel. World/Voxy
+            // occlusion is still tested against the original scene depth texture.
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, oldReadFramebuffer);
+            glViewport(oldViewport[0], oldViewport[1], oldViewport[2], oldViewport[3]);
+            glClearDepth(oldDepthClear);
+            glColorMask(oldColorMask.get(0) != 0, oldColorMask.get(1) != 0,
+                    oldColorMask.get(2) != 0, oldColorMask.get(3) != 0);
+            glColorMask(true, true, true, true);
+            glDisable(GL_DEPTH_TEST);
+            glDepthMask(false);
+            glUniform1i(depthPrepassLocation, 0);
+            glUniform1i(useShipDepthLocation, 1);
+            glUniform2f(viewportOriginLocation, oldViewport[0], oldViewport[1]);
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, shipDepth);
+            glBindSampler(3, depthSampler);
+            glActiveTexture(GL_TEXTURE0);
+            for (DrawCommand command : commands) {
+                drawPart(command.mvp(), command.depthMvp(), command.mesh().opaque());
+            }
 
         } finally {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, oldFramebuffer);
@@ -379,6 +433,9 @@ public final class VoxyLayerRenderer {
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, oldTexture1);
             glBindSampler(1, oldSampler1);
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, oldTexture3);
+            glBindSampler(3, oldSampler3);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, oldTexture0);
             glBindSampler(0, oldSampler0);
@@ -827,6 +884,9 @@ public final class VoxyLayerRenderer {
         uniform int uHasSourceDepth;
         uniform int uDestinationDepthCompare;
                 uniform sampler2D uBlockAtlas;
+                uniform sampler2D uShipDepth;
+                uniform int uUseShipDepth;
+                uniform int uDepthPrepass;
                 uniform vec2 uViewportOrigin;
                 uniform vec2 uViewportSize;
                 uniform int uDepthCompare;
@@ -852,9 +912,15 @@ public final class VoxyLayerRenderer {
                         if (uDestinationDepthCompare == 518 && vDestinationDepth < sourceDepth - 0.000002) discard;
                     }
 
-                    // Use vanilla-projected depth for the destination framebuffer,
-                    // while gl_FragCoord above remains in Voxy's projection space.
-                    gl_FragDepth = clamp(vDestinationDepth, 0.0, 1.0);
+                    if (uUseShipDepth != 0) {
+                        float nearestShipDepth = texture(uShipDepth, uv).r;
+                        if (uDepthCompare == 515 && gl_FragCoord.z > nearestShipDepth + 0.000002) discard;
+                        if (uDepthCompare == 518 && gl_FragCoord.z < nearestShipDepth - 0.000002) discard;
+                    }
+                    // The private prepass needs Voxy-projection depth for self-occlusion.
+                    // The colour pass writes the compatible destination depth value.
+                    if (uDepthPrepass != 0) gl_FragDepth = gl_FragCoord.z;
+                    else gl_FragDepth = clamp(vDestinationDepth, 0.0, 1.0);
                     vec4 texel = texture(uBlockAtlas, vUv) * uColor;
                     if (texel.a < 0.08) discard;
                     vec3 normal = normalize(vNormal);
@@ -893,10 +959,42 @@ public final class VoxyLayerRenderer {
         depthMvpLocation = glGetUniformLocation(program, "uDepthMvp");
         depthClipModeLocation = glGetUniformLocation(program, "uDepthClipMode");
         atlasSamplerLocation = glGetUniformLocation(program, "uBlockAtlas");
+        shipDepthLocation = glGetUniformLocation(program, "uShipDepth");
+        useShipDepthLocation = glGetUniformLocation(program, "uUseShipDepth");
+        depthPrepassLocation = glGetUniformLocation(program, "uDepthPrepass");
         depthSampler = glGenSamplers();
         glSamplerParameteri(depthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glSamplerParameteri(depthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         LOGGER.info("Sky Traffic Voxy depth-texture-occluded lit layer initialized");
+    }
+
+    private static int ensureShipDepthBuffer(int width, int height) {
+        if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid Voxy viewport " + width + "x" + height);
+        if (shipDepthFramebuffer == 0) shipDepthFramebuffer = glGenFramebuffers();
+        if (shipDepthTexture == 0) shipDepthTexture = glGenTextures();
+        if (width != shipDepthWidth || height != shipDepthHeight) {
+            glActiveTexture(GL_TEXTURE3);
+            glBindTexture(GL_TEXTURE_2D, shipDepthTexture);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, width, height, 0,
+                    GL_DEPTH_COMPONENT, GL_FLOAT, (ByteBuffer) null);
+            int previousDrawFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, shipDepthFramebuffer);
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shipDepthTexture, 0);
+            glDrawBuffer(GL_NONE);
+            int status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDrawFramebuffer);
+            if (status != GL_FRAMEBUFFER_COMPLETE) {
+                throw new IllegalStateException("Sky Traffic private depth framebuffer is incomplete: 0x"
+                        + Integer.toHexString(status));
+            }
+            shipDepthWidth = width;
+            shipDepthHeight = height;
+        }
+        return shipDepthTexture;
     }
 
     private static int compileShader(int type, String source) {
