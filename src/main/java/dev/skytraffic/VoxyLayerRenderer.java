@@ -514,7 +514,7 @@ public final class VoxyLayerRenderer {
                             .translate((float) dx, (float) dy, (float) dz)
                             .rotateY((float) Math.toRadians(model.rotationDegrees()))
                             .scale((float) ship.scale())
-                            .translate(-model.sizeX() / 2.0F, -model.sizeY() / 2.0F, -model.sizeZ() / 2.0F);
+                            .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
 
                     if (!geometry.solid().isEmpty()) {
                         ShadowMesh mesh = shadowMesh(model.id() + ":solid", geometry.solid(), geometry.solidType());
