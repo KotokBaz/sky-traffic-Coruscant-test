@@ -88,7 +88,9 @@ public final class TrafficAssets {
             result.add(new ModelCube(
                     from.get(0).getAsFloat(), from.get(1).getAsFloat(), from.get(2).getAsFloat(),
                     to.get(0).getAsFloat(), to.get(1).getAsFloat(), to.get(2).getAsFloat(),
-                    cube.get("tex").getAsString(), faces));
+                    cube.get("tex").getAsString(), faces,
+                    cube.has("block") ? cube.get("block").getAsString() : "unknown",
+                    cube.has("properties") ? cube.get("properties").toString() : "{}"));
         }
         return List.copyOf(result);
     }
@@ -117,7 +119,7 @@ public final class TrafficAssets {
     public double speedBlocksPerTick() { return speedBlocksPerTick; }
 
     public record ModelCube(float x0, float y0, float z0, float x1, float y1, float z1,
-                            String texture, Set<String> faces) { }
+                            String texture, Set<String> faces, String blockId, String properties) { }
 
     public record ShipModel(String id, String resource, double sizeX, double sizeY,
                             double sizeZ, String lengthAxis, List<ModelCube> cubes) {
