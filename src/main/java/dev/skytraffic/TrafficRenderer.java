@@ -173,6 +173,7 @@ public final class TrafficRenderer {
                     Identifier textureId = faceTextureId(cube.texture(), face);
                     TextureAtlasSprite sprite = minecraft.getAtlasManager()
                             .get(new SpriteId(TextureAtlas.LOCATION_BLOCKS, textureId));
+                    TrafficDiagnostics.texture(model.id(), cube, face, textureId, sprite);
                     faceSprites.put(face, sprite);
                 }
                 return new ResolvedCube(cube, Map.copyOf(faceSprites));
@@ -202,14 +203,22 @@ public final class TrafficRenderer {
         }
 
         String suffix = null;
-        if (path.equals("minecraft:block/verdant_froglight") || path.equals("block/verdant_froglight")) {
+        String block = path.startsWith("block/") ? path.substring(6) : path;
+        if (block.equals("verdant_froglight") || block.equals("jukebox")) {
             suffix = face.equals("up") ? "top" : face.equals("down") ? "bottom" : "side";
-        } else if (path.equals("minecraft:block/jukebox") || path.equals("block/jukebox")) {
+        } else if (block.matches(".*_(log|stem|hyphae)")) {
+            suffix = (face.equals("up") || face.equals("down")) ? "top" : null;
+        } else if (block.equals("grass_block") || block.equals("podzol")
+                || block.equals("mycelium") || block.equals("dirt_path")) {
             suffix = face.equals("up") ? "top" : face.equals("down") ? "bottom" : "side";
+            if (face.equals("down")) return Identifier.parse(namespace + ":block/dirt");
+        } else if (block.equals("hay_block") || block.equals("bone_block")
+                || block.equals("quartz_pillar") || block.equals("purpur_pillar")) {
+            suffix = (face.equals("up") || face.equals("down")) ? "top" : null;
         }
 
         if (suffix == null) return Identifier.parse(namespace + ":" + path);
-        return Identifier.parse(namespace + ":" + path + "_" + suffix);
+        return Identifier.parse(namespace + ":block/" + block + "_" + suffix);
     }
 
     private static boolean isTranslucentTexture(String texture) {
