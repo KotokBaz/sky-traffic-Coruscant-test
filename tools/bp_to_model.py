@@ -77,8 +77,10 @@ def load_blocks(root):
                 w = data[i // per] & 0xFFFFFFFFFFFFFFFF
                 idx = (w >> ((i % per) * bits)) & mask
             name, props = ents[idx]
-            if name.endswith('air'): continue
-            blocks[(reg['X'] * 16 + (i & 15), reg['Y'] * 16 + (i >> 8), reg['Z'] * 16 + ((i >> 4) & 15))] = (name.split(':')[-1], props, name if ':' in name else 'minecraft:' + name)
+            block_id = name if ':' in name else 'minecraft:' + name
+            # Axiom light blocks are editor helpers, not visible ship geometry.
+            if name.endswith('air') or block_id == 'minecraft:light': continue
+            blocks[(reg['X'] * 16 + (i & 15), reg['Y'] * 16 + (i >> 8) & 15, reg['Z'] * 16 + ((i >> 4) & 15))] = (name.split(':')[-1], props, block_id)
     return blocks
 
 # ---------- геометрия блоков ----------
