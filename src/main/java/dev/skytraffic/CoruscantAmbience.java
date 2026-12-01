@@ -2,8 +2,9 @@ package dev.skytraffic;
 
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
+import net.minecraft.client.resources.sounds.AbstractSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.resources.sounds.TickableSoundInstance;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
@@ -77,7 +78,8 @@ public final class CoruscantAmbience {
         }
     }
 
-    private static final class AmbientLoop extends AbstractTickableSoundInstance {
+    private static final class AmbientLoop extends AbstractSoundInstance implements TickableSoundInstance {
+        private boolean stopped;
         private float targetVolume;
 
         private AmbientLoop() {
@@ -95,6 +97,11 @@ public final class CoruscantAmbience {
         @Override
         public void tick() {
             this.volume = this.targetVolume;
+        }
+
+        @Override
+        public boolean isStopped() {
+            return this.stopped;
         }
 
         @Override
@@ -118,7 +125,7 @@ public final class CoruscantAmbience {
         }
 
         void stopLoop() {
-            stop();
+            this.stopped = true;
         }
     }
 }
