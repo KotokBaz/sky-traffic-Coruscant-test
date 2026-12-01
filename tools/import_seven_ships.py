@@ -17,7 +17,7 @@ RESOURCE_MODELS = ROOT / "src" / "main" / "resources" / "models"
 RESOURCE_CONFIG = ROOT / "src" / "main" / "resources" / "traffic.json"
 LOCAL_CONFIG = ROOT / "config" / "traffic.json"
 RAW_BASE = "https://raw.githubusercontent.com/KotokBaz/sky-traffic-Coruscant-test/main/"
-RELEASE_VERSION = "0.1.30"
+RELEASE_VERSION = "0.1.31"
 
 
 def download_blueprint(index: int, target: Path) -> None:
@@ -83,7 +83,7 @@ def main() -> None:
     if not match:
         raise RuntimeError("mod_version is missing from gradle.properties")
     current = match.group(1).strip()
-    if current not in {"0.1.29", RELEASE_VERSION}:
+    if current not in {"0.1.30", RELEASE_VERSION}:
         raise RuntimeError(f"Unexpected mod_version {current}; refusing to overwrite a newer release")
     if current != RELEASE_VERSION:
         content = re.sub(r"(?m)^mod_version=.+$", f"mod_version={RELEASE_VERSION}", content)
