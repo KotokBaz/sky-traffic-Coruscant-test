@@ -113,7 +113,7 @@ public final class TrafficRenderer {
             poses.pushPose();
             poses.translate(dx, dy, dz);
             // Convert the source model's detected horizontal length axis to route +Z.
-            poses.rotateDegrees(Axis.YP, (float) model.rotationDegrees());
+            poses.rotateDegrees(Axis.YP, (float) (model.rotationDegrees() + TrafficSim.headingDegrees(ship)));
             float scale = (float) ship.scale();
             poses.scale(scale, scale, scale);
             poses.translate(-model.sizeX() / 2.0, -model.sizeY() / 2.0, -model.sizeZ() / 2.0);
