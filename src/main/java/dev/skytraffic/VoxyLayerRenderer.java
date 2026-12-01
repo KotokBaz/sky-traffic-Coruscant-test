@@ -389,7 +389,7 @@ public final class VoxyLayerRenderer {
 
                 Matrix4f shipModelView = new Matrix4f(modelView)
                         .translate((float) dx, (float) dy, (float) dz)
-                        .rotateY((float) Math.toRadians(model.rotationDegrees()))
+                        .rotateY((float) Math.toRadians(model.rotationDegrees() + TrafficSim.headingDegrees(ship)))
                         .scale((float) ship.scale())
                         .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
                 Matrix4f mvp = new Matrix4f(projection).mul(shipModelView);
@@ -512,7 +512,7 @@ public final class VoxyLayerRenderer {
 
                     Matrix4f transform = new Matrix4f(shadowModelView)
                             .translate((float) dx, (float) dy, (float) dz)
-                            .rotateY((float) Math.toRadians(model.rotationDegrees()))
+                            .rotateY((float) Math.toRadians(model.rotationDegrees() + TrafficSim.headingDegrees(ship)))
                             .scale((float) ship.scale())
                             .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
 
@@ -639,7 +639,7 @@ public final class VoxyLayerRenderer {
                         Matrix4f mvp = new Matrix4f(projection)
                                 .mul(modelView)
                                 .translate((float) dx, (float) dy, (float) dz)
-                                .rotateY((float) Math.toRadians(model.rotationDegrees()))
+                                .rotateY((float) Math.toRadians(model.rotationDegrees() + TrafficSim.headingDegrees(ship)))
                                 .scale((float) ship.scale())
                                 .translate((float) (-model.sizeX() / 2.0),
                                         (float) (-model.sizeY() / 2.0),
@@ -746,7 +746,7 @@ public final class VoxyLayerRenderer {
             Matrix4f mvp = new Matrix4f(projection)
                     .mul(modelView)
                     .translate((float) dx, (float) dy, (float) dz)
-                    .rotateY((float) Math.toRadians(model.rotationDegrees()))
+                    .rotateY((float) Math.toRadians(model.rotationDegrees() + TrafficSim.headingDegrees(ship)))
                     .scale((float) ship.scale())
                     .translate((float) (-model.sizeX() / 2.0), (float) (-model.sizeY() / 2.0), (float) (-model.sizeZ() / 2.0));
             float[] light = TrafficRenderer.skyAndBlockLight(level, ship.x(), ship.y(), ship.z());
