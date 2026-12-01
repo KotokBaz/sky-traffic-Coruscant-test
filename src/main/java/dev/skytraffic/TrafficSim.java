@@ -15,6 +15,12 @@ public final class TrafficSim {
             double scale // 0..1, множитель размера на краях (появление/исчезновение)
     ) {}
 
+    
+    /** Heading in degrees: model's forward +Z aligned to the ship's travel vector. */
+    public static double headingDegrees(Ship ship) {
+        return Math.toDegrees(Math.atan2(ship.dirX(), ship.dirZ()));
+    }
+
     /**
      * @param t     время мира в тиках с долей (gameTime + partialTick)
      * @param speed общая скорость, блоков в тик
