@@ -10,20 +10,8 @@
     {"id":"ship_07","file":"models/ship_07.json","weight":1}
   ],
   "lanes": [
-    {
-      "id":"sky_1","layer":"upper",
-      "from":[757,340,-2128],"to":[757,340,1629],
-      "marginBlocks":250,"spacing":219,"seed":101,"phase":0
-    },
-    {
-      "id":"sky_2","layer":"upper",
-      "from":[2836,260,-1100],"to":[-921,260,-1100],
-      "marginBlocks":250,"spacing":219,"seed":202,"phase":0
-    },
-    {
-      "id":"sky_3","layer":"upper",
-      "from":[2836,460,441],"to":[-921,460,441],
-      "marginBlocks":250,"spacing":219,"seed":303,"phase":0
-    }
+    {"id":"sky_1","layer":"upper","from":[757,340,-2128],"to":[757,340,1629],"marginBlocks":250,"spacing":219,"seed":101,"phase":0},
+    {"id":"sky_2","layer":"upper","from":[2836,260,-1100],"to":[-921,260,-1100],"marginBlocks":250,"spacing":219,"seed":202,"phase":0},
+    {"id":"sky_3","layer":"upper","from":[-921,460,441],"to":[2836,460,441],"marginBlocks":250,"spacing":219,"seed":303,"phase":0}
   ]
 }
