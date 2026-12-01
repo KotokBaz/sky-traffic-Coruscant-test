@@ -14,7 +14,8 @@ public final class SkyTrafficClient implements ClientModInitializer {
         TrafficDiagnostics.start(assets);
         TrafficRenderer.register(assets);
         IrisShadowIntegration.register();
-        LOGGER.info("Sky Traffic initialized: {} ship models, {} traffic lanes; renderer registered",
+        CoruscantAmbience.register();
+        LOGGER.info("Sky Traffic initialized: {} ship models, {} traffic lanes; renderer and Coruscant ambience registered",
                 assets.modelCount(), assets.laneCount());
     }
 }
