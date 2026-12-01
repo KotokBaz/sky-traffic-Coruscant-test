@@ -1,0 +1,10 @@
+{
+  "coruscant_ambience": {
+    "sounds": [
+      {
+        "name": "skytraffic:coruscant_ambience",
+        "stream": true
+      }
+    ]
+  }
+}
