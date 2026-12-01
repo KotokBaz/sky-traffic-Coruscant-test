@@ -24,6 +24,10 @@ def modVersion = project.version.toString()
 
 processResources {
     inputs.property "version", modVersion
+    from(layout.projectDirectory.file("ambience.ogg")) {
+        into "assets/skytraffic/sounds"
+        rename { "coruscant_ambience.ogg" }
+    }
     filesMatching("fabric.mod.json") {
         expand "version": modVersion
     }
